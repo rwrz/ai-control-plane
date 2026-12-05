@@ -398,15 +398,14 @@ func (i *Ingest) toEvent(tenant string, e ReportedEvent) relay.Event {
 		SurchargeMultiplier: e.SurchargeMultiplier,
 		ProviderCostUSD:     e.ProviderCostUSD,
 	}
-	cost, known := relay.PriceUsage(i.prices, model, e.Modality, u)
-	if !known {
-		i.log.Warn("no price for reported model; recording usage as unpriced",
-			"model", model, "modality", e.Modality, "provider", e.Provider, "tenant", tenant)
-	}
-
 	occurredAt := e.OccurredAt
 	if occurredAt.IsZero() {
 		occurredAt = i.now()
+	}
+	cost, known := relay.PriceUsage(i.prices, model, e.Modality, occurredAt, u)
+	if !known {
+		i.log.Warn("no price for reported model; recording usage as unpriced",
+			"model", model, "modality", e.Modality, "provider", e.Provider, "tenant", tenant)
 	}
 
 	// An unset source means the sender never claimed to have measured anything.

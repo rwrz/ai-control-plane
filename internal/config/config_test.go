@@ -182,3 +182,18 @@ func TestLoadReadsEveryProviderKey(t *testing.T) {
 		}
 	}
 }
+
+func TestTargetsFromEnviron(t *testing.T) {
+	got := targets([]string{"RELAY_TARGET_GEMINI=http://fake:8080", "RELAY_TARGET_=x", "RELAY_TARGET_OPENAI=", "PATH=/bin"})
+	if len(got) != 1 || got["gemini"] != "http://fake:8080" {
+		t.Errorf("got %v", got)
+	}
+}
+
+func TestRetentionDays(t *testing.T) {
+	for in, want := range map[string]int{"": 0, "0": 0, "395": 395, "13m": -1, "-5": -1} {
+		if got := retentionDays(in); got != want {
+			t.Errorf("retentionDays(%q) = %d, want %d", in, got, want)
+		}
+	}
+}

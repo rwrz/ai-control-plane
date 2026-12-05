@@ -9,7 +9,14 @@
 #
 # Model ids are version-pinned so a provider-side alias update can't silently
 # re-cost. Response model ids are normalized (dated snapshots stripped) before
-# lookup — see pricing.NormalizeModel.
+# lookup — see pricing.NormalizeModel. An id that is not listed takes the price
+# of the longest listed id it extends by numeric segments only
+# ("gemini-3.8-flash-001" -> "gemini-3.8-flash"); a named variant
+# ("-lite") never does.
+#
+# A rate change is a dated [[models."x".changes]] entry that replaces every rate
+# from its `from` onward; a call is priced at the rate in effect when it
+# happened.
 
 # --- OpenAI gpt-5.6 family (standard tier, rates confirmed 2026-07-31) -----
 #
@@ -63,11 +70,11 @@ output_per_mtok       = 0.60
 
 # --- Gemini text family (rates confirmed 2026-08-17) -------------------
 #
-# ⚠️ TODO(2027-01-01): gemini-3.8-flash, gemini-3.7-flash and gemini-3.6-flash
-# are on introductory pricing that ENDS December 31, 2026 — every rate below
-# doubles on January 1, 2027 (input 0.75 -> 1.50, cached 0.075 -> 0.15, output
-# 3.75 -> 7.50). These entries carry the rate Google bills *today*; bump all
-# three models on that date or we silently under-bill by 2x.
+# gemini-3.8-flash, gemini-3.7-flash and gemini-3.6-flash are on introductory
+# pricing that ENDS December 31, 2026: every rate doubles on January 1, 2027
+# (input 0.75 -> 1.50, cached 0.075 -> 0.15, output 3.75 -> 7.50). The doubled
+# rate is a dated [[changes]] entry, so a call is priced by when it happened and
+# nobody has to edit this file at midnight.
 #
 # Google also charges cached-context *storage* ($0.50/Mtok/hour through
 # 2026-12-31, $1.00 after). There is no storage column here and the usage
@@ -79,15 +86,33 @@ input_per_mtok        = 0.75
 cached_input_per_mtok = 0.075
 output_per_mtok       = 3.75
 
+[[models."gemini-3.8-flash".changes]]
+from                  = 2027-01-01T00:00:00Z
+input_per_mtok        = 1.50
+cached_input_per_mtok = 0.15
+output_per_mtok       = 7.50
+
 [models."gemini-3.7-flash"]
 input_per_mtok        = 0.75
 cached_input_per_mtok = 0.075
 output_per_mtok       = 3.75
 
+[[models."gemini-3.7-flash".changes]]
+from                  = 2027-01-01T00:00:00Z
+input_per_mtok        = 1.50
+cached_input_per_mtok = 0.15
+output_per_mtok       = 7.50
+
 [models."gemini-3.6-flash"]
 input_per_mtok        = 0.75
 cached_input_per_mtok = 0.075
 output_per_mtok       = 3.75
+
+[[models."gemini-3.6-flash".changes]]
+from                  = 2027-01-01T00:00:00Z
+input_per_mtok        = 1.50
+cached_input_per_mtok = 0.15
+output_per_mtok       = 7.50
 
 [models."gemini-3.5-flash"]
 input_per_mtok        = 1.50

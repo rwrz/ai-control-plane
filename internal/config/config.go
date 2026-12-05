@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -45,8 +47,8 @@ type Config struct {
 	// tenant from the key and never from the body.
 	ReportKey string
 
-	// ShutdownGrace bounds how long shutdown waits for live WebSocket
-	// conversations to end. Audio sockets last as long as the session does, so
+	// ShutdownGrace bounds how long shutdown waits for in-flight HTTP calls
+	// and live WebSocket conversations to end, together. Audio sockets last as long as the session does, so
 	// on a voice sidecar this is the difference between a deploy nobody
 	// notices and one that cuts off every call in progress.
 	ShutdownGrace time.Duration
@@ -58,6 +60,13 @@ type Config struct {
 	// bound by exactly one of them can answer "is THIS instance serving?" —
 	// the question a deploy has to answer before retiring its predecessor.
 	HealthAddr string
+	// Targets overrides provider base URLs, from RELAY_TARGET_<PROVIDER>
+	// (RELAY_TARGET_GEMINI=http://fake:8080). Test-only: see relay.Keys.
+	Targets map[string]string
+	// RetentionDays is how long usage_events rows are kept, from
+	// LEDGER_RETENTION_DAYS. 0 keeps everything; -1 means the value did not
+	// parse, and main refuses to guess a deletion window.
+	RetentionDays int
 }
 
 // Load reads configuration, first pulling in any chart-mounted secret files.
@@ -81,6 +90,8 @@ func Load() Config {
 		ShutdownGrace: envDuration("SHUTDOWN_GRACE", 30*time.Second),
 		ReusePort:     os.Getenv("LISTEN_REUSE_PORT") == "true",
 		HealthAddr:    os.Getenv("HEALTH_ADDR"),
+		Targets:       targets(os.Environ()),
+		RetentionDays: retentionDays(os.Getenv("LEDGER_RETENTION_DAYS")),
 	}
 }
 
@@ -144,6 +155,31 @@ func envDuration(k string, def time.Duration) time.Duration {
 		return def
 	}
 	return d
+}
+
+func retentionDays(v string) int {
+	if v == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return -1
+	}
+	return n
+}
+
+// targets collects RELAY_TARGET_<PROVIDER>=url into provider -> url. The name
+// is lower-cased to match the route; the relay rejects names it does not know.
+func targets(environ []string) map[string]string {
+	const prefix = "RELAY_TARGET_"
+	out := map[string]string{}
+	for _, kv := range environ {
+		k, v, _ := strings.Cut(kv, "=")
+		if name, ok := strings.CutPrefix(k, prefix); ok && name != "" && v != "" {
+			out[strings.ToLower(name)] = v
+		}
+	}
+	return out
 }
 
 func env(k, def string) string {

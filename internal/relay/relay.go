@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -253,7 +254,12 @@ func newProvider(cfg ProviderConfig, prices *pricing.Config, sink Sink, log *slo
 				p.log.Debug("caller cancelled request", "path", r.URL.Path)
 				return
 			}
-			p.log.Error("upstream error", "err", err, "path", r.URL.Path)
+			reason := RelayErrUpstream
+			if isDialError(err) {
+				reason = RelayErrUpstreamDial
+			}
+			p.log.Error("upstream error", "err", err, "path", r.URL.Path, "relay_error", reason)
+			w.Header().Set(HeaderRelayError, reason)
 			// Only meaningful before the response has begun. Once bytes are
 			// streaming, the status is long since sent and this would be a
 			// "superfluous WriteHeader" on the way out.
@@ -273,8 +279,8 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !p.credential {
 		p.log.Error("no upstream credential configured; refusing to relay",
 			"module", r.Header.Get("X-Usage-Module"), "path", r.URL.Path)
-		http.Error(w, "relay: no credential configured for provider "+p.name,
-			http.StatusServiceUnavailable)
+		relayError(w, http.StatusServiceUnavailable, RelayErrNoCredential,
+			"relay: no credential configured for provider "+p.name)
 		return
 	}
 
@@ -298,7 +304,7 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// credential" tells an attacker whether a guess was well-formed.
 			p.log.Warn("rejected unauthenticated request", "path", r.URL.Path,
 				"remote", r.RemoteAddr, "presented_credential", a.credential != "")
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			relayError(w, http.StatusUnauthorized, RelayErrUnauthorized, "unauthorized")
 			return
 		}
 	}
@@ -468,7 +474,12 @@ func (p *Provider) modifyResponse(resp *http.Response) error {
 	}
 
 	if strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
+		path := resp.Request.URL.Path
 		resp.Body = extract.NewSSETee(resp.Body, ex, func(u *extract.Usage) {
+			if u == nil {
+				p.logUnmetered(path, meta, true)
+				return
+			}
 			p.stampStatedCost(resp, u)
 			p.record(meta, u)
 		})
@@ -483,6 +494,8 @@ func (p *Provider) modifyResponse(resp *http.Response) error {
 	if u, ok := ex(body); ok {
 		p.stampStatedCost(resp, u)
 		p.record(meta, u)
+	} else {
+		p.logUnmetered(resp.Request.URL.Path, meta, false)
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	resp.ContentLength = int64(len(body))
@@ -523,7 +536,7 @@ func (p *Provider) stampStatedCost(resp *http.Response, u *extract.Usage) {
 // known=false means no rate exists for the model. Callers must record the row
 // anyway: the usage is real, only the price is missing, and booking $0 would
 // hide spend that actually happened.
-func PriceUsage(prices *pricing.Config, model, modality string, u *extract.Usage) (cost float64, known bool) {
+func PriceUsage(prices *pricing.Config, model, modality string, at time.Time, u *extract.Usage) (cost float64, known bool) {
 	// Bill in the unit the provider actually reported, not the one its modality
 	// suggests: OpenAI's gpt-4o-transcribe is STT billed in tokens, while
 	// whisper-1 is STT billed in seconds, and both arrive here as "stt".
@@ -545,13 +558,13 @@ func PriceUsage(prices *pricing.Config, model, modality string, u *extract.Usage
 
 	switch {
 	case modality == extract.ModalityTTS:
-		cost, known = prices.CostCharacters(model, u.Characters)
+		cost, known = prices.CostCharacters(model, at, u.Characters)
 	case modality == extract.ModalitySTT && u.InputTokens == 0 && u.OutputTokens == 0:
-		cost, known = prices.CostAudioSeconds(model, u.AudioSeconds)
+		cost, known = prices.CostAudioSeconds(model, at, u.AudioSeconds)
 	default:
 		// llm and image both land here: both are token-billed. An image model's
 		// output_per_mtok is its image-output rate, so the same math prices it.
-		cost, known = prices.Cost(model, u.InputTokens, u.CachedInputTokens, u.OutputTokens)
+		cost, known = prices.Cost(model, at, u.InputTokens, u.CachedInputTokens, u.OutputTokens)
 	}
 
 	// Provider options that bill above the base rate. Applied to cost rather
@@ -617,7 +630,8 @@ func (p *Provider) record(meta Meta, u *extract.Usage) {
 		modality = extract.ModalityLLM
 	}
 
-	cost, known := PriceUsage(p.pricing, model, modality, u)
+	occurredAt := time.Now()
+	cost, known := PriceUsage(p.pricing, model, modality, occurredAt, u)
 	if !known {
 		// Unpriced is recorded, never dropped and never silently zeroed — the
 		// call happened and the usage is real; only the rate is missing.
@@ -639,7 +653,7 @@ func (p *Provider) record(meta Meta, u *extract.Usage) {
 		ProviderCostUSD:     u.ProviderCostUSD,
 		CostUSD:             cost,
 		CostKnown:           known,
-		OccurredAt:          time.Now(),
+		OccurredAt:          occurredAt,
 	}
 	p.sink.Record(context.Background(), ev)
 }
@@ -686,6 +700,10 @@ type Keys struct {
 	// serves unauthenticated callers while naming them, so keys can be rolled
 	// out to consumers without the relay failing their calls in the meantime.
 	AuthMode string
+	// Targets overrides a provider's upstream base URL by name ("gemini" ->
+	// "http://fake-google:8080"). For end-to-end tests against a fake provider
+	// with no paid call; an unknown name is an error, not a silent no-op.
+	Targets map[string]string
 }
 
 // staticExtract adapts a single extractor to the per-path selector, for
@@ -911,6 +929,24 @@ func New(prices *pricing.Config, sink Sink, log *slog.Logger, keys Keys) (*Relay
 			InjectAuth: injectOpenRouter,
 		},
 	}
+	known := map[string]bool{}
+	for i := range specs {
+		known[specs[i].Name] = true
+		if t := keys.Targets[specs[i].Name]; t != "" {
+			if u, err := url.Parse(t); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return nil, fmt.Errorf("target override for %s: %q is not an http(s) base URL", specs[i].Name, t)
+			}
+			// Loud on purpose: a production relay pointed anywhere but the real
+			// provider is metering traffic nobody pays for.
+			log.Warn("provider target OVERRIDDEN", "provider", specs[i].Name, "target", t)
+			specs[i].Target = t
+		}
+	}
+	for name := range keys.Targets {
+		if !known[name] {
+			return nil, fmt.Errorf("target override for unknown provider %q", name)
+		}
+	}
 	r.sockets = &activeSockets{}
 	for i := range specs {
 		specs[i].Keyring = keyring
@@ -965,7 +1001,7 @@ func (r *Relay) Register(mux *http.ServeMux) {
 		name, _, _ := strings.Cut(rest, "/")
 		p, ok := r.providers[name]
 		if !ok {
-			http.Error(w, "unknown provider: "+name, http.StatusNotFound)
+			relayError(w, http.StatusNotFound, RelayErrUnknownProvider, "unknown provider: "+name)
 			return
 		}
 		p.ServeHTTP(w, req)

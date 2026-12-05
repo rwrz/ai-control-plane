@@ -6,6 +6,9 @@ package pricing
 import (
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -41,6 +44,32 @@ type ModelPrice struct {
 	PerAudioSecond float64 `toml:"per_audio_second"`
 	PerAudioMinute float64 `toml:"per_audio_minute"`
 	PerAudioHour   float64 `toml:"per_audio_hour"`
+
+	// Changes are scheduled re-pricings, written as [[models."x".changes]].
+	// Each one REPLACES the whole rate from its From onward rather than
+	// patching single fields: a partial change would silently keep an old rate
+	// nobody re-read, and providers re-price every column at once anyway.
+	Changes []PriceChange `toml:"changes"`
+}
+
+// PriceChange is the rate a model is billed at from From onward. Cost is
+// fixed when a row is written, so an event is priced by its occurred_at: a
+// call on Dec 31 keeps the old rate even if it is reported after midnight.
+type PriceChange struct {
+	From time.Time `toml:"from"`
+	ModelPrice
+}
+
+// at returns the rate in effect at t. Changes are sorted by Load.
+func (p ModelPrice) at(t time.Time) ModelPrice {
+	cur := p
+	for _, c := range p.Changes {
+		if t.Before(c.From) {
+			break
+		}
+		cur = c.ModelPrice
+	}
+	return cur
 }
 
 // charPerUnit resolves the TTS rate to USD/character, and reports how many units
@@ -91,28 +120,80 @@ func Load(path string) (*Config, error) {
 	// reported as unpriced, whereas an ambiguous one would bill every call at a
 	// rate nobody chose. Fail at load, where it is a deploy error.
 	for name, p := range cfg.Models {
-		if _, unitsSet := p.audioPerSecond(); unitsSet > 1 {
-			return nil, fmt.Errorf(
-				"model %q sets more than one audio rate (per_audio_second/minute/hour); set exactly one", name)
+		if err := validateRates(name, p); err != nil {
+			return nil, err
 		}
-		if _, unitsSet := p.charPerUnit(); unitsSet > 1 {
-			return nil, fmt.Errorf(
-				"model %q sets both per_character and per_1k_characters; set exactly one", name)
+		for i, c := range p.Changes {
+			if c.From.IsZero() {
+				return nil, fmt.Errorf("model %q: change #%d has no `from` date", name, i+1)
+			}
+			if len(c.Changes) > 0 {
+				return nil, fmt.Errorf("model %q: a change cannot carry changes of its own", name)
+			}
+			if err := validateRates(name, c.ModelPrice); err != nil {
+				return nil, err
+			}
+		}
+		slices.SortFunc(p.Changes, func(a, b PriceChange) int { return a.From.Compare(b.From) })
+		for i := 1; i < len(p.Changes); i++ {
+			if p.Changes[i].From.Equal(p.Changes[i-1].From) {
+				return nil, fmt.Errorf("model %q has two changes from %s", name, p.Changes[i].From.Format(time.RFC3339))
+			}
 		}
 	}
 	return &cfg, nil
 }
 
+func validateRates(name string, p ModelPrice) error {
+	if _, unitsSet := p.audioPerSecond(); unitsSet > 1 {
+		return fmt.Errorf(
+			"model %q sets more than one audio rate (per_audio_second/minute/hour); set exactly one", name)
+	}
+	if _, unitsSet := p.charPerUnit(); unitsSet > 1 {
+		return fmt.Errorf(
+			"model %q sets both per_character and per_1k_characters; set exactly one", name)
+	}
+	return nil
+}
+
+// versionSuffix is what may follow a priced id for the id to share its price:
+// one or more numeric segments — "-001", "-20261111", "-1017". Anything else is
+// a different model: "gemini-3.8-flash-lite" must not be billed as
+// "gemini-3.8-flash" just because the lite variant is missing from the table.
+var versionSuffix = regexp.MustCompile(`^(-\d+)+$`)
+
+// lookup finds the rate for model at time t: the exact id first, then the
+// longest priced id that model extends by a numeric version suffix. A zero t
+// means now.
+func (c *Config) lookup(model string, t time.Time) (ModelPrice, bool) {
+	p, ok := c.Models[model]
+	if !ok {
+		best := -1
+		for k, kp := range c.Models {
+			if len(k) > best && strings.HasPrefix(model, k) && versionSuffix.MatchString(model[len(k):]) {
+				p, best, ok = kp, len(k), true
+			}
+		}
+	}
+	if !ok {
+		return ModelPrice{}, false
+	}
+	if t.IsZero() {
+		t = time.Now()
+	}
+	return p.at(t), true
+}
+
 // Cost computes the USD cost of one call given provider-reported token counts
-// and a model id. Returns (0, false) when the model id has no pricing entry —
+// and a model id, at the rate in effect at `at` (zero: now). Returns (0, false) when the model id has no pricing entry —
 // callers must surface that as "unknown", never treat it as free.
 //
 //	uncached_input = input - cached
 //	cost = uncached_input * input_per_mtok / 1M
 //	     + cached         * cached_input_per_mtok / 1M
 //	     + output         * output_per_mtok / 1M
-func (c *Config) Cost(model string, input, cached, output int64) (float64, bool) {
-	p, ok := c.Models[model]
+func (c *Config) Cost(model string, at time.Time, input, cached, output int64) (float64, bool) {
+	p, ok := c.lookup(model, at)
 	if !ok {
 		return 0, false
 	}
@@ -138,8 +219,8 @@ func (c *Config) Cost(model string, input, cached, output int64) (float64, bool)
 // Returns (0, false) when the model has no entry OR has one that prices a
 // different unit — a token-priced entry cannot answer "what does a second cost",
 // and silently returning 0 would book the call as free.
-func (c *Config) CostAudioSeconds(model string, seconds float64) (float64, bool) {
-	p, ok := c.Models[model]
+func (c *Config) CostAudioSeconds(model string, at time.Time, seconds float64) (float64, bool) {
+	p, ok := c.lookup(model, at)
 	if !ok || seconds < 0 {
 		return 0, false
 	}
@@ -153,8 +234,8 @@ func (c *Config) CostAudioSeconds(model string, seconds float64) (float64, bool)
 // CostCharacters prices TTS billed by input characters (ElevenLabs, Inworld,
 // Cartesia). The count is of the text submitted, not of anything returned — the
 // response is audio bytes and carries no usage at all.
-func (c *Config) CostCharacters(model string, chars int64) (float64, bool) {
-	p, ok := c.Models[model]
+func (c *Config) CostCharacters(model string, at time.Time, chars int64) (float64, bool) {
+	p, ok := c.lookup(model, at)
 	if !ok || chars < 0 {
 		return 0, false
 	}
@@ -165,9 +246,9 @@ func (c *Config) CostCharacters(model string, chars int64) (float64, bool) {
 	return float64(chars) * rate, true
 }
 
-// Has reports whether a model id has a pricing entry.
+// Has reports whether a model id resolves to a pricing entry.
 func (c *Config) Has(model string) bool {
-	_, ok := c.Models[model]
+	_, ok := c.lookup(model, time.Time{})
 	return ok
 }
 
