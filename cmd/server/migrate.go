@@ -1,16 +1,20 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/cockroachdb"
+	_ "github.com/golang-migrate/migrate/v4/database/postgres"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/rwrz/ai-control-plane/db/migrations"
 )
@@ -27,7 +31,11 @@ func runMigrate(dbURL string, args []string, log *slog.Logger) error {
 	if dbURL == "" {
 		return errors.New("no database configured: set DB_URL, or DB_HOST and friends")
 	}
-	target, err := migrateURL(dbURL)
+	engine, err := detectEngine(dbURL)
+	if err != nil {
+		return err
+	}
+	target, err := migrateURL(dbURL, engine)
 	if err != nil {
 		return err
 	}
@@ -44,7 +52,7 @@ func runMigrate(dbURL string, args []string, log *slog.Logger) error {
 
 	db := databaseName(target)
 	before, dirty, _ := m.Version()
-	log.Info("migrate: connected", "database", db, "version", before, "dirty", dirty,
+	log.Info("migrate: connected", "database", db, "engine", engine, "version", before, "dirty", dirty,
 		"binary_expects", migrations.Latest())
 
 	cmd := "up"
@@ -84,19 +92,68 @@ func runMigrate(dbURL string, args []string, log *slog.Logger) error {
 	return nil
 }
 
-// migrateURL selects golang-migrate's CockroachDB driver. The relay's DSN is
-// postgresql:// (pgx), but `make migrate` has always used the cockroachdb driver,
-// and its lock table (schema_lock) must stay the one both paths contend on.
-func migrateURL(dsn string) (string, error) {
+const (
+	engineCockroach = "cockroachdb"
+	enginePostgres  = "postgres"
+)
+
+// detectEngine asks the server what it is. Both speak the same wire protocol
+// and accept the same postgresql:// DSN, so the URL cannot say; and the two
+// golang-migrate drivers lock differently — CockroachDB's driver uses a
+// schema_lock table, the Postgres one an advisory lock that CockroachDB does
+// not implement — so the wrong guess either fails or skips the lock.
+func detectEngine(dsn string) (string, error) {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return "", fmt.Errorf("parse database URL: %w", err)
+	}
+	switch u.Scheme {
+	case "cockroach", "cockroachdb", "crdb-postgres":
+		return engineCockroach, nil
+	case "postgres", "postgresql":
+	default:
+		return "", fmt.Errorf("unsupported database URL scheme %q", u.Scheme)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return "", fmt.Errorf("connect to detect engine: %w", err)
+	}
+	defer conn.Close(ctx)
+	var version string
+	if err := conn.QueryRow(ctx, `SELECT version()`).Scan(&version); err != nil {
+		return "", fmt.Errorf("detect engine: %w", err)
+	}
+	return engineOf(version), nil
+}
+
+func engineOf(version string) string {
+	if strings.Contains(version, "CockroachDB") {
+		return engineCockroach
+	}
+	return enginePostgres
+}
+
+// migrateURL rewrites the DSN to the scheme of the golang-migrate driver for
+// engine.
+func migrateURL(dsn, engine string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {
 		return "", fmt.Errorf("parse database URL: %w", err)
 	}
 	switch u.Scheme {
 	case "postgres", "postgresql", "cockroach", "cockroachdb", "crdb-postgres":
-		u.Scheme = "cockroachdb"
 	default:
 		return "", fmt.Errorf("unsupported database URL scheme %q", u.Scheme)
+	}
+	switch engine {
+	case engineCockroach:
+		u.Scheme = "cockroachdb"
+	case enginePostgres:
+		u.Scheme = "postgres"
+	default:
+		return "", fmt.Errorf("unknown engine %q", engine)
 	}
 	return u.String(), nil
 }

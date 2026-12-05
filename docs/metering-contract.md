@@ -95,3 +95,24 @@ derived from a claim can always be audited against the claim.
 A model with no entry in `pricing.toml` records `cost_usd = 0` with
 `cost_known = false` and logs a warning. Never read a 0 without checking
 `cost_known` — `usage.Totals` reports `UnpricedCalls` for exactly this reason.
+
+## `X-Relay-Error` — responses the relay wrote itself
+
+A response that carries `X-Relay-Error` was written by the relay, not passed
+through from the provider. A caller with a direct path to the provider can use
+it to decide whether to fall back. The values are stable:
+
+| Status | `X-Relay-Error` | Did the provider see the request? |
+|---|---|---|
+| 401 | `unauthorized` | no: caller key missing or wrong |
+| 404 | `unknown_provider` | no: no such `/v1/relay/<provider>` |
+| 503 | `no_credential` | no: the relay holds no key for that provider |
+| 502 | `upstream_dial` | no: the connection to the provider could not be opened |
+| 502 | `upstream_error` | **maybe**: the round trip failed after the request may have been sent. Do not repeat it |
+| 500 | `websocket_unsupported` | no (WebSocket only) |
+
+A response **without** the header came from the provider, whatever its status.
+
+A 200 from which the extractor read no usage is relayed unchanged and logged
+at WARN as `unmetered response: 200 carried no usage`, with `path`, `tenant`,
+`module`, `feature` and `stream`. Count that message to alert on lost metering.

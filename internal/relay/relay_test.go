@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rwrz/ai-control-plane/internal/pricing"
 	"github.com/rwrz/ai-control-plane/internal/relay/extract"
@@ -412,7 +413,7 @@ func TestStatedCostOutranksTheRateTable(t *testing.T) {
 	// 10s of audio at $0.22/hour is $0.000611 by the rate table. The provider
 	// says $0.001 — quantised into credits, and 4 credits not 3.
 	t.Run("the quoted price wins", func(t *testing.T) {
-		cost, known := PriceUsage(prices, "scribe_v2", extract.ModalitySTT, &extract.Usage{
+		cost, known := PriceUsage(prices, "scribe_v2", extract.ModalitySTT, time.Time{}, &extract.Usage{
 			Modality: extract.ModalitySTT, AudioSeconds: 10, ProviderCostUSD: stated(0.001),
 		})
 		if !known || cost != 0.001 {
@@ -424,7 +425,7 @@ func TestStatedCostOutranksTheRateTable(t *testing.T) {
 	// and entity/speaker surcharges. Scaling it again by our inferred multiplier
 	// would bill those premiums twice.
 	t.Run("the surcharge is not applied twice", func(t *testing.T) {
-		cost, _ := PriceUsage(prices, "scribe_v2", extract.ModalitySTT, &extract.Usage{
+		cost, _ := PriceUsage(prices, "scribe_v2", extract.ModalitySTT, time.Time{}, &extract.Usage{
 			Modality: extract.ModalitySTT, AudioSeconds: 10,
 			SurchargeMultiplier: 1.3, ProviderCostUSD: stated(0.001),
 		})
@@ -437,7 +438,7 @@ func TestStatedCostOutranksTheRateTable(t *testing.T) {
 	// scribe_v2_realtime has no pricing.toml entry and bills at a higher tier;
 	// without this it lands unpriced while the provider is stating the number.
 	t.Run("an unlisted model is priced, not dropped", func(t *testing.T) {
-		cost, known := PriceUsage(prices, "scribe_v2_realtime", extract.ModalitySTT, &extract.Usage{
+		cost, known := PriceUsage(prices, "scribe_v2_realtime", extract.ModalitySTT, time.Time{}, &extract.Usage{
 			Modality: extract.ModalitySTT, AudioSeconds: 10, ProviderCostUSD: stated(0.002),
 		})
 		if !known || cost != 0.002 {
@@ -449,7 +450,7 @@ func TestStatedCostOutranksTheRateTable(t *testing.T) {
 	// treating that as "no quote" would silently fall back to the rate table
 	// and bill for it.
 	t.Run("a quoted zero is honoured, not treated as absent", func(t *testing.T) {
-		cost, known := PriceUsage(prices, "scribe_v2", extract.ModalitySTT, &extract.Usage{
+		cost, known := PriceUsage(prices, "scribe_v2", extract.ModalitySTT, time.Time{}, &extract.Usage{
 			Modality: extract.ModalitySTT, AudioSeconds: 0.5, ProviderCostUSD: stated(0),
 		})
 		if !known || cost != 0 {
@@ -459,7 +460,7 @@ func TestStatedCostOutranksTheRateTable(t *testing.T) {
 
 	// Providers that quote nothing must be untouched by any of this.
 	t.Run("no quote falls back to the rate table", func(t *testing.T) {
-		cost, known := PriceUsage(prices, "scribe_v2", extract.ModalitySTT, &extract.Usage{
+		cost, known := PriceUsage(prices, "scribe_v2", extract.ModalitySTT, time.Time{}, &extract.Usage{
 			Modality: extract.ModalitySTT, AudioSeconds: 3600,
 		})
 		// rate/3600*3600 does not land exactly on the rate in binary floating point.

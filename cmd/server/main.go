@@ -138,11 +138,19 @@ func main() {
 		led := ledger.New(exec, log)
 		sink = led
 		usageRepo = usage.NewRepo(exec)
-		onShutdown = func() { led.Close(); pool.Close() }
+		retentionCtx, stopRetention := context.WithCancel(context.Background())
+		switch {
+		case cfg.RetentionDays < 0:
+			log.Error("LEDGER_RETENTION_DAYS is not a whole number of days; retention disabled, nothing will be deleted")
+		case cfg.RetentionDays > 0:
+			go ledger.RunRetention(retentionCtx, pool,
+				time.Duration(cfg.RetentionDays)*24*time.Hour, 24*time.Hour, log)
+		}
+		onShutdown = func() { stopRetention(); led.Close(); pool.Close() }
 		// Naming the database is what makes a mis-targeted migration findable:
 		// each environment gets its own (aicontrolplane, aicontrolplane-staging),
 		// and migrating the wrong one succeeds just as loudly as the right one.
-		log.Info("usage sink: cockroachdb ledger",
+		log.Info("usage sink: database ledger",
 			"database", pool.Config().ConnConfig.Database,
 			"schema_version", migrations.Latest())
 
@@ -159,6 +167,7 @@ func main() {
 		Inworld:    cfg.InworldKey,
 		AuthKeys:   cfg.AuthKeys,
 		AuthMode:   cfg.AuthMode,
+		Targets:    cfg.Targets,
 	})
 	if err != nil {
 		log.Error("build relay", "err", err)
@@ -232,29 +241,10 @@ func main() {
 	log.Info("draining", "grace", cfg.ShutdownGrace,
 		"websockets_open", rel.ActiveWebSockets())
 
-	// 2. Stop accepting. Shutdown closes the listener and waits for in-flight
-	//    HTTP requests — but NOT for hijacked ones, which every audio socket is.
-	//    Its own timeout therefore only bounds ordinary requests.
-	shutCtx, cancelShut := context.WithTimeout(context.Background(), 15*time.Second)
-	_ = srv.Shutdown(shutCtx)
-	cancelShut()
+	drainAll(log, srv, rel.Drain, rel.ActiveWebSockets, cfg.ShutdownGrace)
 	// The health listener stays up through the drain, deliberately: it is how a
 	// deploy script watches this instance wind down, and it answers 503 with
 	// the number of sockets still open.
-
-	// 3. Wait for the audio sockets Shutdown ignored. This is the part that
-	//    makes a deploy invisible to someone mid-conversation: no new sockets
-	//    can arrive now, so this only ever waits on work already in progress.
-	drainCtx, cancelDrain := context.WithTimeout(context.Background(), cfg.ShutdownGrace)
-	defer cancelDrain()
-	if rel.Drain(drainCtx) {
-		log.Info("all websockets closed")
-	} else {
-		// Worth an error: these are live conversations about to be cut, and the
-		// count is the evidence for raising SHUTDOWN_GRACE.
-		log.Error("shutdown grace expired with websockets still open; cutting them",
-			"websockets_open", rel.ActiveWebSockets(), "grace", cfg.ShutdownGrace)
-	}
 
 	// 4. Only now flush the usage sink. Sockets that were still streaming were
 	//    still producing usage, and closing the ledger or the forwarder first
@@ -266,4 +256,37 @@ func main() {
 		onShutdown()
 	}
 	log.Info("stopped")
+}
+
+// drainAll runs shutdown steps 2 and 3 under one deadline and reports whether
+// everything in flight finished inside it.
+func drainAll(log *slog.Logger, srv *http.Server, drain func(context.Context) bool, sockets func() int64, grace time.Duration) bool {
+	// One deadline for steps 2 and 3, so SHUTDOWN_GRACE is the whole wait and
+	// the orchestrator's kill timeout can be set just above it. A reasoning
+	// call can run past 15s, and a fixed shorter HTTP wait cut those mid-answer
+	// after the provider had already billed them.
+	graceCtx, cancelGrace := context.WithTimeout(context.Background(), grace)
+	defer cancelGrace()
+
+	// 2. Stop accepting. Shutdown closes the listener and waits for in-flight
+	//    HTTP requests — but NOT for hijacked ones, which every audio socket is.
+	httpClean := true
+	if err := srv.Shutdown(graceCtx); err != nil {
+		log.Error("shutdown grace expired with HTTP requests still in flight; cutting them",
+			"grace", grace, "err", err)
+		httpClean = false
+	}
+
+	// 3. Wait for the audio sockets Shutdown ignored. This is the part that
+	//    makes a deploy invisible to someone mid-conversation: no new sockets
+	//    can arrive now, so this only ever waits on work already in progress.
+	if !drain(graceCtx) {
+		// Worth an error: these are live conversations about to be cut, and the
+		// count is the evidence for raising SHUTDOWN_GRACE.
+		log.Error("shutdown grace expired with websockets still open; cutting them",
+			"websockets_open", sockets(), "grace", grace)
+		return false
+	}
+	log.Info("all websockets closed")
+	return httpClean
 }

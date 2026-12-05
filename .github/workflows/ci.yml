@@ -5,6 +5,22 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # The ledger runs on Postgres 16 for one consumer and CockroachDB for
+    # another; the database tests (cmd/server/ledger_db_test.go) run here
+    # against Postgres and skip without TEST_DB_URL.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: pg
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-retries 30
+    env:
+      TEST_DB_URL: postgres://postgres:pg@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -12,4 +28,7 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test -race ./...
+      - name: database tests actually ran
+        run: |
+          go test -count=1 -run TestLedgerOnRealDatabase -v ./cmd/server | tee /dev/stderr | grep -q -- '--- PASS: TestLedgerOnRealDatabase'
       - run: GOOS=linux GOARCH=amd64 go build ./...

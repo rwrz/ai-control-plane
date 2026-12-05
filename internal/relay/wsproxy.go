@@ -93,7 +93,7 @@ func (p *Provider) serveWebSocket(w http.ResponseWriter, r *http.Request, meta M
 	upstream, upstreamReader, resp, err := p.dialUpstreamRetrying(r, &upstreamURL)
 	if err != nil {
 		p.log.Error("websocket upstream dial failed", "err", err, "path", upstreamURL.Path)
-		http.Error(w, "relay: upstream websocket unavailable", http.StatusBadGateway)
+		relayError(w, http.StatusBadGateway, RelayErrUpstream, "relay: upstream websocket unavailable")
 		return
 	}
 	defer upstream.Close()
@@ -124,7 +124,7 @@ func (p *Provider) serveWebSocket(w http.ResponseWriter, r *http.Request, meta M
 	client, clientBuf, err := hijack(w)
 	if err != nil {
 		p.log.Error("cannot hijack client connection", "err", err)
-		http.Error(w, "relay: websocket unsupported", http.StatusInternalServerError)
+		relayError(w, http.StatusInternalServerError, RelayErrWebSocketUnsupported, "relay: websocket unsupported")
 		return
 	}
 	defer client.Close()

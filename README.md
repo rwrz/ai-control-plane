@@ -629,11 +629,13 @@ platform-specific code such as `SO_REUSEPORT`), `make bobgen`, `make down`.
 | `RELAY_AUTH_KEYS` | — | all | `key:tenant,key:tenant`. Empty = unauthenticated (logged loudly) |
 | `RELAY_AUTH_MODE` | `enforce` | all | `enforce` or `shadow` |
 | `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `DEEPGRAM_API_KEY`, `ELEVENLABS_API_KEY`, `INWORLD_API_KEY` | — | all | real provider credentials. An absent key means that provider refuses requests |
-| `DB_URL` | — | centre | Postgres/CockroachDB DSN. Or `DB_HOST`/`DB_PORT`/`DB_USER`/`DB_PASSWORD`/`DB_NAME`/`DB_SSLMODE` |
+| `DB_URL` | — | centre | Postgres 16+ or CockroachDB DSN; `server migrate` asks the server which one it is and picks the matching driver. Or `DB_HOST`/`DB_PORT`/`DB_USER`/`DB_PASSWORD`/`DB_NAME`/`DB_SSLMODE` |
 | `RELAY_REPORT_URL`, `RELAY_REPORT_KEY` | — | sidecar | centre to forward to, and the key to present there |
-| `SHUTDOWN_GRACE` | `30s` | all | how long shutdown waits for live WebSockets |
+| `SHUTDOWN_GRACE` | `30s` | all | total time shutdown waits for in-flight HTTP requests and live WebSockets; keep the orchestrator's stop timeout above it |
 | `LISTEN_REUSE_PORT` | `false` | sidecar | `SO_REUSEPORT` for zero-downtime handover |
 | `HEALTH_ADDR` | — | sidecar | private per-instance health listener |
+| `LEDGER_RETENTION_DAYS` | `0` (keep all) | centre | delete `usage_events` rows older than this many days, once at boot and daily, in batches of 1000 |
+| `RELAY_TARGET_<PROVIDER>` | — | all | override a provider's base URL (`RELAY_TARGET_GEMINI=http://fake:8080`), for end-to-end tests against a fake provider. Logged loudly; an unknown provider name refuses to boot |
 
 In Kubernetes, secrets arrive as mounted `.env` bundles
 (`internal/config/secrets.go`), and real environment variables take precedence.
