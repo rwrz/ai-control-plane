@@ -101,7 +101,8 @@ func stackedSVG(s Series, colors map[string]string, fr frame) string {
 
 	ticks := niceTicks(peak, 4)
 	ymax := ticks[len(ticks)-1]
-	y := func(v float64) float64 { return top + plotH - v/ymax*plotH }
+	// No fused multiply-add: see PaceChart.
+	y := func(v float64) float64 { return top + plotH - float64(v/ymax*plotH) }
 	for _, t := range ticks {
 		fmt.Fprintf(&b, `<line class="grid" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>`, left, w-right, y(t), y(t))
 		fmt.Fprintf(&b, `<text class="axis" x="%.1f" y="%.1f" text-anchor="end" dy="0.32em">%s</text>`, left-8, y(t), money(t))
@@ -111,7 +112,7 @@ func stackedSVG(s Series, colors map[string]string, fr frame) string {
 	barW := math.Min(maxBarW, band*0.72)
 	labelEvery := int(math.Ceil(float64(n) / float64(maxXLabels)))
 	for i, bucket := range s.Buckets {
-		cx := left + band*(float64(i)+0.5)
+		cx := left + float64(band*(float64(i)+0.5))
 		base := 0.0
 		type tipLine struct {
 			Label string `json:"l"`
@@ -144,7 +145,7 @@ func stackedSVG(s Series, colors map[string]string, fr frame) string {
 		// The hit area is the whole column, not the bar: thin and short bars
 		// would otherwise be nearly impossible to hover.
 		fmt.Fprintf(&b, `<rect class="hit" x="%.1f" y="%.1f" width="%.1f" height="%.1f" data-tip="%s"/>`,
-			left+band*float64(i), top, band, plotH, template.HTMLEscapeString(string(data)))
+			left+float64(band*float64(i)), top, band, plotH, template.HTMLEscapeString(string(data)))
 		if i%labelEvery == 0 {
 			// Every other label is minor: a phone drops those, since the
 			// enlarged text would otherwise collide.
@@ -212,8 +213,10 @@ func PaceChart(p Pace) template.HTML {
 	}
 	ticks := niceTicks(peak, 3)
 	ymax := ticks[len(ticks)-1]
-	x := func(hour float64) float64 { return left + hour/24*plotW }
-	y := func(v float64) float64 { return top + plotH - v/ymax*plotH }
+	// The float64() conversions stop arm64 fusing a multiply-add, which rounds
+	// differently from amd64 and moves a coordinate one tenth on .x5 values.
+	x := func(hour float64) float64 { return left + float64(hour/24*plotW) }
+	y := func(v float64) float64 { return top + plotH - float64(v/ymax*plotH) }
 	for _, t := range ticks {
 		fmt.Fprintf(&b, `<line class="grid" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>`, left, w-right, y(t), y(t))
 		fmt.Fprintf(&b, `<text class="axis" x="%.1f" y="%.1f" text-anchor="end" dy="0.32em">%s</text>`, left-8, y(t), money(t))
