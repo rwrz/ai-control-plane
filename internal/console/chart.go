@@ -197,8 +197,8 @@ func niceTicks(max float64, count int) []float64 {
 // day's, across the 24 hours of the local day.
 func PaceChart(p Pace) template.HTML {
 	const (
-		w, h         = 640.0, 220.0
-		left, right  = 64.0, 76.0
+		w, h        = 640.0, 220.0
+		left, right = 64.0, 76.0
 		// Room under $0 for the hour labels: on a phone both grow to 18px.
 		top, bottom  = 12.0, 34.0
 		plotW, plotH = w - left - right, h - top - bottom

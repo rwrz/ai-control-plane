@@ -208,8 +208,10 @@ func queryRollup(ctx context.Context, db DB, f Filter) (Row, error) {
 }
 
 // foldRest appends what the rows leave out of total as one OtherKey row, and
-// shares every row against total rather than against the rows kept.
-func foldRest(rows []Row, total Row) []Row {
+// shares every row against total rather than against the rows kept. It folds
+// only when the breakdown was cut at limit: the total is a second query, and a
+// call landing between the two would otherwise show as a phantom tail.
+func foldRest(rows []Row, total Row, limit int) []Row {
 	rest := total
 	rest.Key = OtherKey
 	for _, x := range rows {
@@ -222,7 +224,7 @@ func foldRest(rows []Row, total Row) []Row {
 		rest.CostUSD -= x.CostUSD
 	}
 	// Calls, not cost: integers subtract exactly, and a cut key can cost $0.
-	if rest.Calls > 0 {
+	if len(rows) >= limit && rest.Calls > 0 {
 		rows = append(rows, rest)
 	}
 	for i := range rows {

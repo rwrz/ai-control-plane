@@ -422,7 +422,7 @@ func (c *Console) explore(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, v, "total", err)
 		return
 	}
-	d.Rows = foldRest(d.Rows, d.Total)
+	d.Rows = foldRest(d.Rows, d.Total, exploreLimit)
 	if r.URL.Query().Get("format") == "csv" {
 		writeCSV(w, by, d.Rows)
 		return

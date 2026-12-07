@@ -44,7 +44,8 @@ func TestConsoleRefusesTheRelaysAddresses(t *testing.T) {
 		{"[::]:8080", "127.0.0.1:8080", true},
 		{"127.0.0.1:8080", "127.0.0.1:8080", true},
 		{":8899", ":8080", false},
-		{"127.0.0.1:8899", "127.0.0.2:8899", false},
+		{"127.0.0.1:8899", "127.0.0.2:8899", true},
+		{"127.0.0.1:8080", "localhost:8080", true},
 		{":8899", "", false},
 	} {
 		if got := consoleAddrClash(c.console, c.other); got != c.clash {

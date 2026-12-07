@@ -782,3 +782,19 @@ func TestSpanWords(t *testing.T) {
 		}
 	}
 }
+
+// The breakdown and the total are two queries. A call landing between them
+// must not show as a phantom "other" row when no key was cut.
+func TestFoldRestFoldsOnlyWhenTheLimitCut(t *testing.T) {
+	rows := []Row{{Key: "a", Calls: 1, CostUSD: 1}}
+	total := Row{Calls: 2, CostUSD: 2}
+	if got := foldRest(rows, total, 2); len(got) != 1 {
+		t.Errorf("under the limit: %d rows, want only the one listed", len(got))
+	}
+	if got := foldRest(rows, total, 1); len(got) != 2 || got[1].Key != OtherKey || got[1].Calls != 1 {
+		t.Errorf("at the limit: %+v, want the listed row and one other with 1 call", got)
+	}
+	if got := foldRest(rows, rows[0], 1); len(got) != 1 {
+		t.Errorf("at the limit with nothing cut: %d rows, want no other row", len(got))
+	}
+}

@@ -126,26 +126,21 @@ func consolePool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 }
 
 // consoleAddrClash reports whether the console would bind a port the relay
-// binds too. An unspecified host (":8080", "0.0.0.0") binds every interface,
-// so it clashes with any host on the same port.
+// binds too. Any equal port counts, whatever the hosts: "localhost" and
+// "127.0.0.1" spell one address, and an unspecified host binds them all, so
+// comparing hosts would miss real clashes to allow a setup nobody needs.
 func consoleAddrClash(console string, others ...string) bool {
-	ch, cp, err := net.SplitHostPort(console)
+	_, cp, err := net.SplitHostPort(console)
 	if err != nil {
 		return false
 	}
 	for _, o := range others {
-		oh, op, err := net.SplitHostPort(o)
-		if err != nil || op != cp {
-			continue
-		}
-		if ch == oh || anyHost(ch) || anyHost(oh) {
+		if _, op, err := net.SplitHostPort(o); err == nil && op == cp {
 			return true
 		}
 	}
 	return false
 }
-
-func anyHost(h string) bool { return h == "" || h == "0.0.0.0" || h == "::" }
 
 // consoleZone loads CONSOLE_TIMEZONE. "Local" is refused: Go resolves it to
 // the machine's zone but names it "Local", and the console sends the name to
