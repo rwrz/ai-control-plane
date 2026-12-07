@@ -45,7 +45,7 @@ A product that uses several AI providers ends up with AI spend spread across
 many invoices, and none of them can say **who** the money was spent on:
 
 - **Text LLMs**: OpenAI (Chat Completions *and* the newer Responses API),
-  Google Gemini, OpenRouter.
+  Google Gemini, Anthropic (Messages API), OpenRouter.
 - **Speech-to-text**: Deepgram (live WebSocket and pre-recorded), OpenAI
   Whisper / gpt-4o-transcribe, ElevenLabs Scribe.
 - **Text-to-speech**: Inworld, ElevenLabs, Deepgram Aura.
@@ -100,7 +100,7 @@ Three principles keep the relay small:
 
 | Capability | Status |
 |---|---|
-| HTTP + SSE relay for OpenAI, Gemini, OpenRouter, Deepgram, ElevenLabs, Inworld | ✅ Built |
+| HTTP + SSE relay for OpenAI, Gemini, Anthropic, OpenRouter, Deepgram, ElevenLabs, Inworld | ✅ Built |
 | WebSocket relay with live usage metering (Deepgram STT/TTS, ElevenLabs, Inworld) | ✅ Built |
 | Usage extraction: LLM tokens (incl. cached, reasoning), STT seconds, TTS characters, image tokens | ✅ Built |
 | Pricing engine (`pricing.toml`): tokens, characters, audio seconds/minutes/hours, surcharges | ✅ Built |
@@ -146,7 +146,7 @@ flowchart LR
         GF -- "read-only role" --> DB
     end
 
-    P["AI providers<br/>OpenAI · Gemini · OpenRouter<br/>Deepgram · ElevenLabs · Inworld"]
+    P["AI providers<br/>OpenAI · Gemini · Anthropic · OpenRouter<br/>Deepgram · ElevenLabs · Inworld"]
 
     BE -- "base URL → relay<br/>X-Relay-Key + X-Usage-*" --> CP
     AG --> CP
@@ -419,6 +419,22 @@ from the request `context.Context`. Existing call sites stay unchanged, and an
 unset `AI_RELAY_URL` keeps the old direct-to-provider behaviour, so rollout is
 opt-in per environment.
 
+### Anthropic (Go, `anthropic-sdk-go/v2`)
+
+```go
+client := anthropic.NewClient(
+    option.WithBaseURL(relayURL + "/v1/relay/anthropic"), // the SDK appends /v1/messages
+    option.WithAPIKey("unused"),                           // replaced by the relay's key
+    option.WithHeader("X-Relay-Key", relayKey),
+    option.WithHeader("X-Usage-Module", "reader"),
+)
+```
+
+`anthropic-version` and `anthropic-beta` pass through as the SDK sets them.
+Streaming and non-streaming calls are both metered; `count_tokens` is free and
+is not recorded. A 429 or 529 (overloaded) reaches the caller as Anthropic sent
+it, without `X-Relay-Error`, so the SDK's own retries still apply.
+
 ### Deepgram live transcription (WebSocket)
 
 WebSocket clients that can't set headers put the same values in the URL:
@@ -511,8 +527,10 @@ per_1k_characters = 0.005
 ```
 
 ```
-cost = (input − cached_input) · input_rate
+cost = (input − cached_input − cache_write) · input_rate
      +  cached_input           · cached_input_rate
+     +  cache_write (5 min)    · cache_write_rate
+     +  cache_write (1 h)      · cache_write_1h_rate
      +  output                 · output_rate                      (LLM, image)
 cost = audio_seconds · per_second · surcharge_multiplier          (STT)
 cost = characters    · per_character                              (TTS)
@@ -541,7 +559,8 @@ One append-only table is the source of truth: **`usage_events`**.
 | `subject_user`, `feature`, `module` | opaque attribution strings |
 | `entity_type`, `entity_id` | the unit of work calls are summed under (`session`, `channel`, …) |
 | `provider`, `model`, `modality`, `unit` | `modality ∈ {llm, stt, tts, image}`, `unit ∈ {tokens, seconds, characters}` |
-| `input_tokens`, `cached_input_tokens`, `output_tokens` | LLM / image |
+| `input_tokens`, `cached_input_tokens`, `output_tokens` | LLM / image. `input_tokens` is the whole prompt; the cached part is within it |
+| `cache_write_input_tokens`, `cache_write_1h_input_tokens` | the part of `input_tokens` written to a prompt cache, and the part of that kept for an hour (Anthropic) |
 | `audio_seconds`, `characters` | audio |
 | `cost_usd`, `cost_known` | computed at ingest. `cost_known=false` means *unknown*, not free |
 | `source` | `relayed` (read from provider bytes) or `reported` (asserted by a consumer) |
@@ -629,7 +648,7 @@ platform-specific code such as `SO_REUSEPORT`), `make bobgen`, `make down`.
 | `PRICING_PATH` | `pricing.toml` | all | rate table |
 | `RELAY_AUTH_KEYS` | — | all | `key:tenant,key:tenant`. Empty = unauthenticated (logged loudly) |
 | `RELAY_AUTH_MODE` | `enforce` | all | `enforce` or `shadow` |
-| `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `DEEPGRAM_API_KEY`, `ELEVENLABS_API_KEY`, `INWORLD_API_KEY` | — | all | real provider credentials. An absent key means that provider refuses requests |
+| `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `DEEPGRAM_API_KEY`, `ELEVENLABS_API_KEY`, `INWORLD_API_KEY` | — | all | real provider credentials. An absent key means that provider refuses requests |
 | `DB_URL` | — | centre | Postgres 16+ or CockroachDB DSN; `server migrate` asks the server which one it is and picks the matching driver. Or `DB_HOST`/`DB_PORT`/`DB_USER`/`DB_PASSWORD`/`DB_NAME`/`DB_SSLMODE` |
 | `RELAY_REPORT_URL`, `RELAY_REPORT_KEY` | — | sidecar | centre to forward to, and the key to present there |
 | `SHUTDOWN_GRACE` | `30s` | all | total time shutdown waits for in-flight HTTP requests and live WebSockets; keep the orchestrator's stop timeout above it |

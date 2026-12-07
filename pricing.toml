@@ -2,10 +2,15 @@
 # change pricing. Token counts come from the provider's own usage payload — no
 # estimation. Cost math (see internal/pricing):
 #
-#   uncached_input = input_tokens - cached_input_tokens
+#   uncached_input = input_tokens - cached_input_tokens - cache_write_input_tokens
 #   cost = uncached_input      * input_per_mtok        / 1e6
 #        + cached_input_tokens * cached_input_per_mtok / 1e6
+#        + 5-minute writes     * cache_write_per_mtok  / 1e6
+#        + 1-hour writes       * cache_write_1h_per_mtok / 1e6
 #        + output_tokens       * output_per_mtok       / 1e6
+#
+# Only Anthropic reports cache writes. An unset write rate falls back to the
+# input rate, and an unset 1-hour rate to the write rate.
 #
 # Model ids are version-pinned so a provider-side alias update can't silently
 # re-cost. Response model ids are normalized (dated snapshots stripped) before
@@ -153,6 +158,25 @@ output_per_mtok       = 2.50
 input_per_mtok        = 0.10
 cached_input_per_mtok = 0.01
 output_per_mtok       = 0.40
+
+# --- Anthropic (route /v1/relay/anthropic) -----------------------------------
+#
+# Claude Haiku 5.5 carries its SHORT-PROMPT rate card (prompts of 100K tokens or
+# fewer). Anthropic bills a longer prompt at $0.50 input / $2.50 output, with
+# the cache rates scaled the same way, and this table has one rate per model, so
+# such a call under-bills by 5x. Same trade as the gpt-5.6 family above: a wrong
+# high rate would over-charge every ordinary call to fix a rare one, and the
+# Hubbly per-chunk reader that motivated this entry stays far below 100K.
+# Revisit if a long-context consumer appears.
+#
+# Cache reads are 0.1x input; writes are 1.25x for a five-minute entry and 2x
+# for an hour-long one.
+[models."claude-haiku-5-5"]
+input_per_mtok          = 0.10
+cached_input_per_mtok   = 0.01
+cache_write_per_mtok    = 0.125
+cache_write_1h_per_mtok = 0.20
+output_per_mtok         = 0.50
 
 # ---- Audio: STT (speech-to-text) ------------------------------------------
 # Billed by audio duration, not tokens. Rates may be written as

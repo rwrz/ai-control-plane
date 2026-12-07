@@ -43,10 +43,15 @@ type Usage struct {
 	Modality          string
 	InputTokens       int64
 	CachedInputTokens int64
-	OutputTokens      int64
-	TotalTokens       int64
-	AudioSeconds      float64
-	Characters        int64
+	// CacheWriteTokens is the part of InputTokens written to a prompt cache,
+	// and CacheWrite1hTokens the part of THAT kept for an hour. Only Anthropic
+	// reports writes, and bills them above the input rate.
+	CacheWriteTokens   int64
+	CacheWrite1hTokens int64
+	OutputTokens       int64
+	TotalTokens        int64
+	AudioSeconds       float64
+	Characters         int64
 	// SurchargeMultiplier scales the computed cost for provider options that
 	// bill above the base rate (ElevenLabs charges +30% for entity detection,
 	// +10% for speaker-role detection). 0 is treated as 1 so extractors that

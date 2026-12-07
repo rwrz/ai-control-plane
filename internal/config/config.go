@@ -27,6 +27,7 @@ type Config struct {
 	DeepgramKey   string
 	ElevenLabsKey string
 	InworldKey    string
+	AnthropicKey  string
 	// AuthKeys is the caller keyring, "key:tenant,key:tenant". Empty leaves the
 	// relay unauthenticated, which is only safe while it is cluster-internal.
 	AuthKeys string
@@ -82,6 +83,7 @@ func Load() Config {
 		DeepgramKey:   os.Getenv("DEEPGRAM_API_KEY"),
 		ElevenLabsKey: os.Getenv("ELEVENLABS_API_KEY"),
 		InworldKey:    os.Getenv("INWORLD_API_KEY"),
+		AnthropicKey:  os.Getenv("ANTHROPIC_API_KEY"),
 		AuthKeys:      os.Getenv("RELAY_AUTH_KEYS"),
 		AuthMode:      os.Getenv("RELAY_AUTH_MODE"),
 		DBURL:         resolveDBURL(),

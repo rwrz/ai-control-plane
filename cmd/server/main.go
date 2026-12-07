@@ -33,7 +33,8 @@ func (s slogSink) Record(_ context.Context, ev relay.Event) {
 	s.log.Info("usage",
 		"tenant", ev.Tenant, "user", ev.User, "feature", ev.Feature, "module", ev.Module,
 		"provider", ev.Provider, "model", ev.Model,
-		"input", ev.InputTokens, "cached", ev.CachedInputTokens, "output", ev.OutputTokens,
+		"input", ev.InputTokens, "cached", ev.CachedInputTokens, "cache_write", ev.CacheWriteTokens,
+		"output", ev.OutputTokens,
 		"cost_usd", ev.CostUSD, "cost_known", ev.CostKnown,
 	)
 }
@@ -165,6 +166,7 @@ func main() {
 		Deepgram:   cfg.DeepgramKey,
 		ElevenLabs: cfg.ElevenLabsKey,
 		Inworld:    cfg.InworldKey,
+		Anthropic:  cfg.AnthropicKey,
 		AuthKeys:   cfg.AuthKeys,
 		AuthMode:   cfg.AuthMode,
 		Targets:    cfg.Targets,

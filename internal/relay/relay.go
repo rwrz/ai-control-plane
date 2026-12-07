@@ -77,10 +77,13 @@ type Event struct {
 	Model             string
 	InputTokens       int64
 	CachedInputTokens int64
-	OutputTokens      int64
-	TotalTokens       int64
-	AudioSeconds      float64 // stt: audio processed
-	Characters        int64   // tts: characters synthesised
+	// Parts of InputTokens written to a prompt cache; see extract.Usage.
+	CacheWriteTokens   int64
+	CacheWrite1hTokens int64
+	OutputTokens       int64
+	TotalTokens        int64
+	AudioSeconds       float64 // stt: audio processed
+	Characters         int64   // tts: characters synthesised
 	// SurchargeMultiplier scales cost for provider options that bill above the
 	// base rate. Kept beside the cost it produced so a row can be re-priced
 	// elsewhere — a sidecar forwards quantities, and the multiplier is the one
@@ -130,6 +133,7 @@ type Provider struct {
 	extractRequest func(path string) extract.RequestExtractor
 	streamMeter    extract.StreamMeterFor
 	statedCost     func(path string) func(http.Header) (float64, bool)
+	unbilled       func(path string) bool
 	pricing        *pricing.Config
 	sink           Sink
 	log            *slog.Logger
@@ -177,6 +181,11 @@ type ProviderConfig struct {
 	// no price, which is most of them — Deepgram's socket carries no cost field
 	// at all.
 	StatedCost func(path string) func(http.Header) (float64, bool)
+	// Unbilled names paths the provider does not charge for (Anthropic's
+	// count_tokens). Their answers carry no usage, and without this every one
+	// would raise the unmetered alarm, which exists to catch a usage shape the
+	// extractor stopped understanding. Optional.
+	Unbilled func(path string) bool
 	// InjectAuth sets the real upstream credential. A nil value means no key was
 	// configured, and the provider refuses requests rather than forwarding an
 	// empty credential — the upstream would otherwise answer with its own auth
@@ -204,6 +213,7 @@ func newProvider(cfg ProviderConfig, prices *pricing.Config, sink Sink, log *slo
 		extractRequest: cfg.ExtractRequest,
 		streamMeter:    cfg.StreamMeter,
 		statedCost:     cfg.StatedCost,
+		unbilled:       cfg.Unbilled,
 		pricing:        prices,
 		sink:           sink,
 		log:            log.With("provider", cfg.Name),
@@ -474,6 +484,10 @@ func (p *Provider) modifyResponse(resp *http.Response) error {
 		return nil
 	}
 
+	if p.unbilled != nil && p.unbilled(resp.Request.URL.Path) {
+		return nil
+	}
+
 	// Which extractor applies depends on the endpoint; nil means this path has
 	// no usage to read (e.g. a TTS call whose request body did not parse). That
 	// is deliberately a no-op rather than a body read, so a non-JSON response is
@@ -576,7 +590,11 @@ func PriceUsage(prices *pricing.Config, model, modality string, at time.Time, u 
 	default:
 		// llm and image both land here: both are token-billed. An image model's
 		// output_per_mtok is its image-output rate, so the same math prices it.
-		cost, known = prices.Cost(model, at, u.InputTokens, u.CachedInputTokens, u.OutputTokens)
+		cost, known = prices.CostTokens(model, at, pricing.Tokens{
+			Input: u.InputTokens, Cached: u.CachedInputTokens,
+			CacheWrite: u.CacheWriteTokens, CacheWrite1h: u.CacheWrite1hTokens,
+			Output: u.OutputTokens,
+		})
 	}
 
 	// Provider options that bill above the base rate. Applied to cost rather
@@ -657,6 +675,8 @@ func (p *Provider) record(meta Meta, u *extract.Usage) {
 		Model:               model,
 		InputTokens:         u.InputTokens,
 		CachedInputTokens:   u.CachedInputTokens,
+		CacheWriteTokens:    u.CacheWriteTokens,
+		CacheWrite1hTokens:  u.CacheWrite1hTokens,
 		OutputTokens:        u.OutputTokens,
 		TotalTokens:         u.TotalTokens,
 		AudioSeconds:        u.AudioSeconds,
@@ -705,6 +725,7 @@ type Keys struct {
 	Deepgram   string
 	ElevenLabs string
 	Inworld    string
+	Anthropic  string
 	// AuthKeys is the caller keyring spec, "key:tenant,key:tenant". Empty
 	// leaves the relay unauthenticated.
 	AuthKeys string
@@ -795,50 +816,38 @@ func inworldRequestExtract(path string) extract.RequestExtractor {
 	return nil
 }
 
+// anthropicUnbilled is the free token counter, which answers {"input_tokens":n}
+// for a prompt that was never run.
+func anthropicUnbilled(path string) bool {
+	return strings.HasSuffix(path, "/messages/count_tokens")
+}
+
+// credential returns an injector that sets the relay's own key, or nil when no
+// key is configured. A nil injector marks an unconfigured provider: the relay
+// holds the real credentials — callers' keys are dropped in the Director — so
+// an absent key means that provider cannot serve anyone.
+func credential(header, scheme, key string) func(*http.Request) {
+	if key == "" {
+		return nil
+	}
+	return func(req *http.Request) { req.Header.Set(header, scheme+key) }
+}
+
 // New builds a Relay for every configured provider.
 func New(prices *pricing.Config, sink Sink, log *slog.Logger, keys Keys) (*Relay, error) {
-	openAIKey, googleKey := keys.OpenAI, keys.Google
-	deepgramKey, elevenLabsKey := keys.Deepgram, keys.ElevenLabs
 	r := &Relay{providers: map[string]*Provider{}}
 
-	// A nil injector marks an unconfigured provider. The relay holds the real
-	// credentials — callers' keys are dropped in the Director — so an absent key
-	// here means that provider cannot serve anyone.
-	var injectOpenAI, injectGemini func(*http.Request)
-	if openAIKey != "" {
-		injectOpenAI = func(req *http.Request) {
-			req.Header.Set("Authorization", "Bearer "+openAIKey)
-		}
-	}
-	if googleKey != "" {
-		injectGemini = func(req *http.Request) {
-			req.Header.Set("x-goog-api-key", googleKey)
-		}
-	}
-	var injectOpenRouter func(*http.Request)
-	if keys.OpenRouter != "" {
-		injectOpenRouter = func(req *http.Request) {
-			req.Header.Set("Authorization", "Bearer "+keys.OpenRouter)
-		}
-	}
-	var injectDeepgram, injectElevenLabs, injectInworld func(*http.Request)
-	if deepgramKey != "" {
-		injectDeepgram = func(req *http.Request) {
-			req.Header.Set("Authorization", "Token "+deepgramKey)
-		}
-	}
-	if elevenLabsKey != "" {
-		injectElevenLabs = func(req *http.Request) {
-			req.Header.Set("xi-api-key", elevenLabsKey)
-		}
-	}
+	injectOpenAI := credential("Authorization", "Bearer ", keys.OpenAI)
+	injectGemini := credential("x-goog-api-key", "", keys.Google)
+	injectOpenRouter := credential("Authorization", "Bearer ", keys.OpenRouter)
+	injectDeepgram := credential("Authorization", "Token ", keys.Deepgram)
+	injectElevenLabs := credential("xi-api-key", "", keys.ElevenLabs)
 	// Inworld issues a base64 "Basic" key that is used verbatim, so what the
 	// deploy supplies is the whole credential rather than a secret to wrap.
-	if keys.Inworld != "" {
-		injectInworld = func(req *http.Request) {
-			req.Header.Set("Authorization", "Basic "+keys.Inworld)
-		}
-	}
+	injectInworld := credential("Authorization", "Basic ", keys.Inworld)
+	// The official SDK refuses to send a request without a key, so callers send
+	// a placeholder in this same header; Set replaces it with ours.
+	injectAnthropic := credential("x-api-key", "", keys.Anthropic)
 
 	keyring, err := ParseKeyring(keys.AuthKeys)
 	if err != nil {
@@ -939,6 +948,17 @@ func New(prices *pricing.Config, sink Sink, log *slog.Logger, keys Keys) (*Relay
 			Target:     openRouterTarget,
 			Extract:    staticExtract(extract.OpenAIExtract),
 			InjectAuth: injectOpenRouter,
+		},
+		{
+			// The Messages API. anthropic-version and anthropic-beta pass
+			// through untouched: they choose the response shape the caller's
+			// SDK expects, and are the caller's to set.
+			Name:   "anthropic",
+			Target: "https://api.anthropic.com",
+			// A fresh extractor per call: a stream's usage arrives in pieces.
+			Extract:    func(string) extract.Extractor { return extract.NewAnthropicExtractor() },
+			Unbilled:   anthropicUnbilled,
+			InjectAuth: injectAnthropic,
 		},
 	}
 	known := map[string]bool{}

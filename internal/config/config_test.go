@@ -164,12 +164,13 @@ func TestLoadSecretFilesDoesNotClobberRealEnv(t *testing.T) {
 // route refused every call in production while its key sat unused in the secret.
 func TestLoadReadsEveryProviderKey(t *testing.T) {
 	for _, k := range []string{"OPENAI_API_KEY", "OPENROUTER_API_KEY", "GOOGLE_API_KEY",
-		"DEEPGRAM_API_KEY", "ELEVENLABS_API_KEY", "INWORLD_API_KEY"} {
+		"DEEPGRAM_API_KEY", "ELEVENLABS_API_KEY", "INWORLD_API_KEY", "ANTHROPIC_API_KEY"} {
 		t.Setenv(k, "key-"+k)
 	}
 
 	cfg := Load()
 	for k, got := range map[string]string{
+		"ANTHROPIC_API_KEY":  cfg.AnthropicKey,
 		"OPENAI_API_KEY":     cfg.OpenAIKey,
 		"OPENROUTER_API_KEY": cfg.OpenRouterKey,
 		"GOOGLE_API_KEY":     cfg.GoogleKey,
