@@ -26,30 +26,32 @@ import (
 
 // UsageEvent is an object representing the database table.
 type UsageEvent struct {
-	ID                uuid.UUID                             `db:"id,pk" `
-	Tenant            string                                `db:"tenant" `
-	SubjectUser       null.Val[string]                      `db:"subject_user" `
-	Feature           string                                `db:"feature" `
-	Module            string                                `db:"module" `
-	Provider          string                                `db:"provider" `
-	Model             string                                `db:"model" `
-	Modality          string                                `db:"modality" `
-	Unit              string                                `db:"unit" `
-	InputTokens       int64                                 `db:"input_tokens" `
-	CachedInputTokens int64                                 `db:"cached_input_tokens" `
-	OutputTokens      int64                                 `db:"output_tokens" `
-	Characters        int64                                 `db:"characters" `
-	AudioSeconds      decimal.Decimal                       `db:"audio_seconds" `
-	CostUsd           decimal.Decimal                       `db:"cost_usd" `
-	CostKnown         bool                                  `db:"cost_known" `
-	VirtualKeyID      null.Val[string]                      `db:"virtual_key_id" `
-	Metadata          null.Val[types.JSON[json.RawMessage]] `db:"metadata" `
-	OccurredAt        time.Time                             `db:"occurred_at" `
-	Source            string                                `db:"source" `
-	ClientEventID     null.Val[string]                      `db:"client_event_id" `
-	EntityType        null.Val[string]                      `db:"entity_type" `
-	EntityID          null.Val[string]                      `db:"entity_id" `
-	Attrs             null.Val[types.JSON[json.RawMessage]] `db:"attrs" `
+	ID                      uuid.UUID                             `db:"id,pk" `
+	Tenant                  string                                `db:"tenant" `
+	SubjectUser             null.Val[string]                      `db:"subject_user" `
+	Feature                 string                                `db:"feature" `
+	Module                  string                                `db:"module" `
+	Provider                string                                `db:"provider" `
+	Model                   string                                `db:"model" `
+	Modality                string                                `db:"modality" `
+	Unit                    string                                `db:"unit" `
+	InputTokens             int64                                 `db:"input_tokens" `
+	CachedInputTokens       int64                                 `db:"cached_input_tokens" `
+	OutputTokens            int64                                 `db:"output_tokens" `
+	Characters              int64                                 `db:"characters" `
+	AudioSeconds            decimal.Decimal                       `db:"audio_seconds" `
+	CostUsd                 decimal.Decimal                       `db:"cost_usd" `
+	CostKnown               bool                                  `db:"cost_known" `
+	VirtualKeyID            null.Val[string]                      `db:"virtual_key_id" `
+	Metadata                null.Val[types.JSON[json.RawMessage]] `db:"metadata" `
+	OccurredAt              time.Time                             `db:"occurred_at" `
+	Source                  string                                `db:"source" `
+	ClientEventID           null.Val[string]                      `db:"client_event_id" `
+	EntityType              null.Val[string]                      `db:"entity_type" `
+	EntityID                null.Val[string]                      `db:"entity_id" `
+	Attrs                   null.Val[types.JSON[json.RawMessage]] `db:"attrs" `
+	CacheWriteInputTokens   int64                                 `db:"cache_write_input_tokens" `
+	CacheWrite1HInputTokens int64                                 `db:"cache_write_1h_input_tokens" `
 }
 
 // UsageEventSlice is an alias for a slice of pointers to UsageEvent.
@@ -64,7 +66,7 @@ type UsageEventsQuery = *psql.ViewQuery[*UsageEvent, UsageEventSlice]
 
 func buildUsageEventColumns(tableName string) usageEventColumns {
 	columnsExpr := expr.NewColumnsExpr(
-		"id", "tenant", "subject_user", "feature", "module", "provider", "model", "modality", "unit", "input_tokens", "cached_input_tokens", "output_tokens", "characters", "audio_seconds", "cost_usd", "cost_known", "virtual_key_id", "metadata", "occurred_at", "source", "client_event_id", "entity_type", "entity_id", "attrs",
+		"id", "tenant", "subject_user", "feature", "module", "provider", "model", "modality", "unit", "input_tokens", "cached_input_tokens", "output_tokens", "characters", "audio_seconds", "cost_usd", "cost_known", "virtual_key_id", "metadata", "occurred_at", "source", "client_event_id", "entity_type", "entity_id", "attrs", "cache_write_input_tokens", "cache_write_1h_input_tokens",
 	)
 
 	if tableName != "" {
@@ -72,62 +74,66 @@ func buildUsageEventColumns(tableName string) usageEventColumns {
 	}
 
 	return usageEventColumns{
-		ColumnsExpr:       columnsExpr,
-		tableAlias:        tableName,
-		ID:                buildUsageEventColumn(tableName, "id"),
-		Tenant:            buildUsageEventColumn(tableName, "tenant"),
-		SubjectUser:       buildUsageEventColumn(tableName, "subject_user"),
-		Feature:           buildUsageEventColumn(tableName, "feature"),
-		Module:            buildUsageEventColumn(tableName, "module"),
-		Provider:          buildUsageEventColumn(tableName, "provider"),
-		Model:             buildUsageEventColumn(tableName, "model"),
-		Modality:          buildUsageEventColumn(tableName, "modality"),
-		Unit:              buildUsageEventColumn(tableName, "unit"),
-		InputTokens:       buildUsageEventColumn(tableName, "input_tokens"),
-		CachedInputTokens: buildUsageEventColumn(tableName, "cached_input_tokens"),
-		OutputTokens:      buildUsageEventColumn(tableName, "output_tokens"),
-		Characters:        buildUsageEventColumn(tableName, "characters"),
-		AudioSeconds:      buildUsageEventColumn(tableName, "audio_seconds"),
-		CostUsd:           buildUsageEventColumn(tableName, "cost_usd"),
-		CostKnown:         buildUsageEventColumn(tableName, "cost_known"),
-		VirtualKeyID:      buildUsageEventColumn(tableName, "virtual_key_id"),
-		Metadata:          buildUsageEventColumn(tableName, "metadata"),
-		OccurredAt:        buildUsageEventColumn(tableName, "occurred_at"),
-		Source:            buildUsageEventColumn(tableName, "source"),
-		ClientEventID:     buildUsageEventColumn(tableName, "client_event_id"),
-		EntityType:        buildUsageEventColumn(tableName, "entity_type"),
-		EntityID:          buildUsageEventColumn(tableName, "entity_id"),
-		Attrs:             buildUsageEventColumn(tableName, "attrs"),
+		ColumnsExpr:             columnsExpr,
+		tableAlias:              tableName,
+		ID:                      buildUsageEventColumn(tableName, "id"),
+		Tenant:                  buildUsageEventColumn(tableName, "tenant"),
+		SubjectUser:             buildUsageEventColumn(tableName, "subject_user"),
+		Feature:                 buildUsageEventColumn(tableName, "feature"),
+		Module:                  buildUsageEventColumn(tableName, "module"),
+		Provider:                buildUsageEventColumn(tableName, "provider"),
+		Model:                   buildUsageEventColumn(tableName, "model"),
+		Modality:                buildUsageEventColumn(tableName, "modality"),
+		Unit:                    buildUsageEventColumn(tableName, "unit"),
+		InputTokens:             buildUsageEventColumn(tableName, "input_tokens"),
+		CachedInputTokens:       buildUsageEventColumn(tableName, "cached_input_tokens"),
+		OutputTokens:            buildUsageEventColumn(tableName, "output_tokens"),
+		Characters:              buildUsageEventColumn(tableName, "characters"),
+		AudioSeconds:            buildUsageEventColumn(tableName, "audio_seconds"),
+		CostUsd:                 buildUsageEventColumn(tableName, "cost_usd"),
+		CostKnown:               buildUsageEventColumn(tableName, "cost_known"),
+		VirtualKeyID:            buildUsageEventColumn(tableName, "virtual_key_id"),
+		Metadata:                buildUsageEventColumn(tableName, "metadata"),
+		OccurredAt:              buildUsageEventColumn(tableName, "occurred_at"),
+		Source:                  buildUsageEventColumn(tableName, "source"),
+		ClientEventID:           buildUsageEventColumn(tableName, "client_event_id"),
+		EntityType:              buildUsageEventColumn(tableName, "entity_type"),
+		EntityID:                buildUsageEventColumn(tableName, "entity_id"),
+		Attrs:                   buildUsageEventColumn(tableName, "attrs"),
+		CacheWriteInputTokens:   buildUsageEventColumn(tableName, "cache_write_input_tokens"),
+		CacheWrite1HInputTokens: buildUsageEventColumn(tableName, "cache_write_1h_input_tokens"),
 	}
 }
 
 type usageEventColumns struct {
 	expr.ColumnsExpr
-	tableAlias        string
-	ID                usageEventColumn
-	Tenant            usageEventColumn
-	SubjectUser       usageEventColumn
-	Feature           usageEventColumn
-	Module            usageEventColumn
-	Provider          usageEventColumn
-	Model             usageEventColumn
-	Modality          usageEventColumn
-	Unit              usageEventColumn
-	InputTokens       usageEventColumn
-	CachedInputTokens usageEventColumn
-	OutputTokens      usageEventColumn
-	Characters        usageEventColumn
-	AudioSeconds      usageEventColumn
-	CostUsd           usageEventColumn
-	CostKnown         usageEventColumn
-	VirtualKeyID      usageEventColumn
-	Metadata          usageEventColumn
-	OccurredAt        usageEventColumn
-	Source            usageEventColumn
-	ClientEventID     usageEventColumn
-	EntityType        usageEventColumn
-	EntityID          usageEventColumn
-	Attrs             usageEventColumn
+	tableAlias              string
+	ID                      usageEventColumn
+	Tenant                  usageEventColumn
+	SubjectUser             usageEventColumn
+	Feature                 usageEventColumn
+	Module                  usageEventColumn
+	Provider                usageEventColumn
+	Model                   usageEventColumn
+	Modality                usageEventColumn
+	Unit                    usageEventColumn
+	InputTokens             usageEventColumn
+	CachedInputTokens       usageEventColumn
+	OutputTokens            usageEventColumn
+	Characters              usageEventColumn
+	AudioSeconds            usageEventColumn
+	CostUsd                 usageEventColumn
+	CostKnown               usageEventColumn
+	VirtualKeyID            usageEventColumn
+	Metadata                usageEventColumn
+	OccurredAt              usageEventColumn
+	Source                  usageEventColumn
+	ClientEventID           usageEventColumn
+	EntityType              usageEventColumn
+	EntityID                usageEventColumn
+	Attrs                   usageEventColumn
+	CacheWriteInputTokens   usageEventColumn
+	CacheWrite1HInputTokens usageEventColumn
 }
 
 // Alias returns the current table alias for the columns set.
@@ -173,34 +179,36 @@ func (c usageEventColumn) ShouldOmitParens() bool {
 // All values are optional, and do not have to be set
 // Generated columns are not included
 type UsageEventSetter struct {
-	ID                omit.Val[uuid.UUID]                       `db:"id,pk" `
-	Tenant            omit.Val[string]                          `db:"tenant" `
-	SubjectUser       omitnull.Val[string]                      `db:"subject_user" `
-	Feature           omit.Val[string]                          `db:"feature" `
-	Module            omit.Val[string]                          `db:"module" `
-	Provider          omit.Val[string]                          `db:"provider" `
-	Model             omit.Val[string]                          `db:"model" `
-	Modality          omit.Val[string]                          `db:"modality" `
-	Unit              omit.Val[string]                          `db:"unit" `
-	InputTokens       omit.Val[int64]                           `db:"input_tokens" `
-	CachedInputTokens omit.Val[int64]                           `db:"cached_input_tokens" `
-	OutputTokens      omit.Val[int64]                           `db:"output_tokens" `
-	Characters        omit.Val[int64]                           `db:"characters" `
-	AudioSeconds      omit.Val[decimal.Decimal]                 `db:"audio_seconds" `
-	CostUsd           omit.Val[decimal.Decimal]                 `db:"cost_usd" `
-	CostKnown         omit.Val[bool]                            `db:"cost_known" `
-	VirtualKeyID      omitnull.Val[string]                      `db:"virtual_key_id" `
-	Metadata          omitnull.Val[types.JSON[json.RawMessage]] `db:"metadata" `
-	OccurredAt        omit.Val[time.Time]                       `db:"occurred_at" `
-	Source            omit.Val[string]                          `db:"source" `
-	ClientEventID     omitnull.Val[string]                      `db:"client_event_id" `
-	EntityType        omitnull.Val[string]                      `db:"entity_type" `
-	EntityID          omitnull.Val[string]                      `db:"entity_id" `
-	Attrs             omitnull.Val[types.JSON[json.RawMessage]] `db:"attrs" `
+	ID                      omit.Val[uuid.UUID]                       `db:"id,pk" `
+	Tenant                  omit.Val[string]                          `db:"tenant" `
+	SubjectUser             omitnull.Val[string]                      `db:"subject_user" `
+	Feature                 omit.Val[string]                          `db:"feature" `
+	Module                  omit.Val[string]                          `db:"module" `
+	Provider                omit.Val[string]                          `db:"provider" `
+	Model                   omit.Val[string]                          `db:"model" `
+	Modality                omit.Val[string]                          `db:"modality" `
+	Unit                    omit.Val[string]                          `db:"unit" `
+	InputTokens             omit.Val[int64]                           `db:"input_tokens" `
+	CachedInputTokens       omit.Val[int64]                           `db:"cached_input_tokens" `
+	OutputTokens            omit.Val[int64]                           `db:"output_tokens" `
+	Characters              omit.Val[int64]                           `db:"characters" `
+	AudioSeconds            omit.Val[decimal.Decimal]                 `db:"audio_seconds" `
+	CostUsd                 omit.Val[decimal.Decimal]                 `db:"cost_usd" `
+	CostKnown               omit.Val[bool]                            `db:"cost_known" `
+	VirtualKeyID            omitnull.Val[string]                      `db:"virtual_key_id" `
+	Metadata                omitnull.Val[types.JSON[json.RawMessage]] `db:"metadata" `
+	OccurredAt              omit.Val[time.Time]                       `db:"occurred_at" `
+	Source                  omit.Val[string]                          `db:"source" `
+	ClientEventID           omitnull.Val[string]                      `db:"client_event_id" `
+	EntityType              omitnull.Val[string]                      `db:"entity_type" `
+	EntityID                omitnull.Val[string]                      `db:"entity_id" `
+	Attrs                   omitnull.Val[types.JSON[json.RawMessage]] `db:"attrs" `
+	CacheWriteInputTokens   omit.Val[int64]                           `db:"cache_write_input_tokens" `
+	CacheWrite1HInputTokens omit.Val[int64]                           `db:"cache_write_1h_input_tokens" `
 }
 
 func (s UsageEventSetter) SetColumns() []string {
-	vals := make([]string, 0, 24)
+	vals := make([]string, 0, 26)
 	if s.ID.IsValue() {
 		vals = append(vals, "id")
 	}
@@ -272,6 +280,12 @@ func (s UsageEventSetter) SetColumns() []string {
 	}
 	if s.Attrs.IsValue() || s.Attrs.IsNull() {
 		vals = append(vals, "attrs")
+	}
+	if s.CacheWriteInputTokens.IsValue() {
+		vals = append(vals, "cache_write_input_tokens")
+	}
+	if s.CacheWrite1HInputTokens.IsValue() {
+		vals = append(vals, "cache_write_1h_input_tokens")
 	}
 	return vals
 }
@@ -348,6 +362,12 @@ func (s UsageEventSetter) Overwrite(t *UsageEvent) {
 	}
 	if s.Attrs.IsValue() || s.Attrs.IsNull() {
 		t.Attrs = s.Attrs.MustGetNull()
+	}
+	if s.CacheWriteInputTokens.IsValue() {
+		t.CacheWriteInputTokens = s.CacheWriteInputTokens.MustGet()
+	}
+	if s.CacheWrite1HInputTokens.IsValue() {
+		t.CacheWrite1HInputTokens = s.CacheWrite1HInputTokens.MustGet()
 	}
 }
 
@@ -477,6 +497,16 @@ func (s *UsageEventSetter) Apply(q *dialect.InsertQuery) {
 				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
 			}
 			return psql.Arg(s.Attrs.MustGetNull()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.CacheWriteInputTokens.IsUnset() {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(s.CacheWriteInputTokens.MustGet()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.CacheWrite1HInputTokens.IsUnset() {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(s.CacheWrite1HInputTokens.MustGet()).WriteSQL(ctx, w, d, start)
 		}))
 }
 
@@ -485,7 +515,7 @@ func (s UsageEventSetter) UpdateMod() bob.Mod[*dialect.UpdateQuery] {
 }
 
 func (s UsageEventSetter) Expressions(prefix ...string) []bob.Expression {
-	exprs := make([]bob.Expression, 0, 24)
+	exprs := make([]bob.Expression, 0, 26)
 
 	if s.ID.IsValue() {
 		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
@@ -652,6 +682,20 @@ func (s UsageEventSetter) Expressions(prefix ...string) []bob.Expression {
 		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
 			psql.Quote(append(prefix, "attrs")...),
 			psql.Arg(s.Attrs),
+		}})
+	}
+
+	if s.CacheWriteInputTokens.IsValue() {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "cache_write_input_tokens")...),
+			psql.Arg(s.CacheWriteInputTokens),
+		}})
+	}
+
+	if s.CacheWrite1HInputTokens.IsValue() {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "cache_write_1h_input_tokens")...),
+			psql.Arg(s.CacheWrite1HInputTokens),
 		}})
 	}
 
@@ -913,30 +957,32 @@ func (o UsageEventSlice) ReloadAll(ctx context.Context, exec bob.Executor) error
 }
 
 type usageEventWhere[Q psql.Filterable] struct {
-	ID                psql.WhereMod[Q, uuid.UUID]
-	Tenant            psql.WhereMod[Q, string]
-	SubjectUser       psql.WhereNullMod[Q, string]
-	Feature           psql.WhereMod[Q, string]
-	Module            psql.WhereMod[Q, string]
-	Provider          psql.WhereMod[Q, string]
-	Model             psql.WhereMod[Q, string]
-	Modality          psql.WhereMod[Q, string]
-	Unit              psql.WhereMod[Q, string]
-	InputTokens       psql.WhereMod[Q, int64]
-	CachedInputTokens psql.WhereMod[Q, int64]
-	OutputTokens      psql.WhereMod[Q, int64]
-	Characters        psql.WhereMod[Q, int64]
-	AudioSeconds      psql.WhereMod[Q, decimal.Decimal]
-	CostUsd           psql.WhereMod[Q, decimal.Decimal]
-	CostKnown         psql.WhereMod[Q, bool]
-	VirtualKeyID      psql.WhereNullMod[Q, string]
-	Metadata          psql.WhereNullMod[Q, types.JSON[json.RawMessage]]
-	OccurredAt        psql.WhereMod[Q, time.Time]
-	Source            psql.WhereMod[Q, string]
-	ClientEventID     psql.WhereNullMod[Q, string]
-	EntityType        psql.WhereNullMod[Q, string]
-	EntityID          psql.WhereNullMod[Q, string]
-	Attrs             psql.WhereNullMod[Q, types.JSON[json.RawMessage]]
+	ID                      psql.WhereMod[Q, uuid.UUID]
+	Tenant                  psql.WhereMod[Q, string]
+	SubjectUser             psql.WhereNullMod[Q, string]
+	Feature                 psql.WhereMod[Q, string]
+	Module                  psql.WhereMod[Q, string]
+	Provider                psql.WhereMod[Q, string]
+	Model                   psql.WhereMod[Q, string]
+	Modality                psql.WhereMod[Q, string]
+	Unit                    psql.WhereMod[Q, string]
+	InputTokens             psql.WhereMod[Q, int64]
+	CachedInputTokens       psql.WhereMod[Q, int64]
+	OutputTokens            psql.WhereMod[Q, int64]
+	Characters              psql.WhereMod[Q, int64]
+	AudioSeconds            psql.WhereMod[Q, decimal.Decimal]
+	CostUsd                 psql.WhereMod[Q, decimal.Decimal]
+	CostKnown               psql.WhereMod[Q, bool]
+	VirtualKeyID            psql.WhereNullMod[Q, string]
+	Metadata                psql.WhereNullMod[Q, types.JSON[json.RawMessage]]
+	OccurredAt              psql.WhereMod[Q, time.Time]
+	Source                  psql.WhereMod[Q, string]
+	ClientEventID           psql.WhereNullMod[Q, string]
+	EntityType              psql.WhereNullMod[Q, string]
+	EntityID                psql.WhereNullMod[Q, string]
+	Attrs                   psql.WhereNullMod[Q, types.JSON[json.RawMessage]]
+	CacheWriteInputTokens   psql.WhereMod[Q, int64]
+	CacheWrite1HInputTokens psql.WhereMod[Q, int64]
 }
 
 func (usageEventWhere[Q]) AliasedAs(alias string) usageEventWhere[Q] {
@@ -945,29 +991,31 @@ func (usageEventWhere[Q]) AliasedAs(alias string) usageEventWhere[Q] {
 
 func buildUsageEventWhere[Q psql.Filterable](cols usageEventColumns) usageEventWhere[Q] {
 	return usageEventWhere[Q]{
-		ID:                psql.Where[Q, uuid.UUID](cols.ID.Expression),
-		Tenant:            psql.Where[Q, string](cols.Tenant.Expression),
-		SubjectUser:       psql.WhereNull[Q, string](cols.SubjectUser.Expression),
-		Feature:           psql.Where[Q, string](cols.Feature.Expression),
-		Module:            psql.Where[Q, string](cols.Module.Expression),
-		Provider:          psql.Where[Q, string](cols.Provider.Expression),
-		Model:             psql.Where[Q, string](cols.Model.Expression),
-		Modality:          psql.Where[Q, string](cols.Modality.Expression),
-		Unit:              psql.Where[Q, string](cols.Unit.Expression),
-		InputTokens:       psql.Where[Q, int64](cols.InputTokens.Expression),
-		CachedInputTokens: psql.Where[Q, int64](cols.CachedInputTokens.Expression),
-		OutputTokens:      psql.Where[Q, int64](cols.OutputTokens.Expression),
-		Characters:        psql.Where[Q, int64](cols.Characters.Expression),
-		AudioSeconds:      psql.Where[Q, decimal.Decimal](cols.AudioSeconds.Expression),
-		CostUsd:           psql.Where[Q, decimal.Decimal](cols.CostUsd.Expression),
-		CostKnown:         psql.Where[Q, bool](cols.CostKnown.Expression),
-		VirtualKeyID:      psql.WhereNull[Q, string](cols.VirtualKeyID.Expression),
-		Metadata:          psql.WhereNull[Q, types.JSON[json.RawMessage]](cols.Metadata.Expression),
-		OccurredAt:        psql.Where[Q, time.Time](cols.OccurredAt.Expression),
-		Source:            psql.Where[Q, string](cols.Source.Expression),
-		ClientEventID:     psql.WhereNull[Q, string](cols.ClientEventID.Expression),
-		EntityType:        psql.WhereNull[Q, string](cols.EntityType.Expression),
-		EntityID:          psql.WhereNull[Q, string](cols.EntityID.Expression),
-		Attrs:             psql.WhereNull[Q, types.JSON[json.RawMessage]](cols.Attrs.Expression),
+		ID:                      psql.Where[Q, uuid.UUID](cols.ID.Expression),
+		Tenant:                  psql.Where[Q, string](cols.Tenant.Expression),
+		SubjectUser:             psql.WhereNull[Q, string](cols.SubjectUser.Expression),
+		Feature:                 psql.Where[Q, string](cols.Feature.Expression),
+		Module:                  psql.Where[Q, string](cols.Module.Expression),
+		Provider:                psql.Where[Q, string](cols.Provider.Expression),
+		Model:                   psql.Where[Q, string](cols.Model.Expression),
+		Modality:                psql.Where[Q, string](cols.Modality.Expression),
+		Unit:                    psql.Where[Q, string](cols.Unit.Expression),
+		InputTokens:             psql.Where[Q, int64](cols.InputTokens.Expression),
+		CachedInputTokens:       psql.Where[Q, int64](cols.CachedInputTokens.Expression),
+		OutputTokens:            psql.Where[Q, int64](cols.OutputTokens.Expression),
+		Characters:              psql.Where[Q, int64](cols.Characters.Expression),
+		AudioSeconds:            psql.Where[Q, decimal.Decimal](cols.AudioSeconds.Expression),
+		CostUsd:                 psql.Where[Q, decimal.Decimal](cols.CostUsd.Expression),
+		CostKnown:               psql.Where[Q, bool](cols.CostKnown.Expression),
+		VirtualKeyID:            psql.WhereNull[Q, string](cols.VirtualKeyID.Expression),
+		Metadata:                psql.WhereNull[Q, types.JSON[json.RawMessage]](cols.Metadata.Expression),
+		OccurredAt:              psql.Where[Q, time.Time](cols.OccurredAt.Expression),
+		Source:                  psql.Where[Q, string](cols.Source.Expression),
+		ClientEventID:           psql.WhereNull[Q, string](cols.ClientEventID.Expression),
+		EntityType:              psql.WhereNull[Q, string](cols.EntityType.Expression),
+		EntityID:                psql.WhereNull[Q, string](cols.EntityID.Expression),
+		Attrs:                   psql.WhereNull[Q, types.JSON[json.RawMessage]](cols.Attrs.Expression),
+		CacheWriteInputTokens:   psql.Where[Q, int64](cols.CacheWriteInputTokens.Expression),
+		CacheWrite1HInputTokens: psql.Where[Q, int64](cols.CacheWrite1HInputTokens.Expression),
 	}
 }

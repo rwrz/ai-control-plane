@@ -84,11 +84,17 @@ type ReportedEvent struct {
 	Model    string `json:"model"`
 	Modality string `json:"modality"`
 
-	InputTokens       int64   `json:"input_tokens"`
-	CachedInputTokens int64   `json:"cached_input_tokens"`
-	OutputTokens      int64   `json:"output_tokens"`
-	AudioSeconds      float64 `json:"audio_seconds"`
-	Characters        int64   `json:"characters"`
+	InputTokens       int64 `json:"input_tokens"`
+	CachedInputTokens int64 `json:"cached_input_tokens"`
+	// The part of input_tokens written to a prompt cache, and the part of that
+	// kept for an hour (Anthropic). omitempty so a centre built before them
+	// still receives exactly the payload it always did from every other
+	// provider.
+	CacheWriteTokens   int64   `json:"cache_write_input_tokens,omitempty"`
+	CacheWrite1hTokens int64   `json:"cache_write_1h_input_tokens,omitempty"`
+	OutputTokens       int64   `json:"output_tokens"`
+	AudioSeconds       float64 `json:"audio_seconds"`
+	Characters         int64   `json:"characters"`
 
 	// SurchargeMultiplier scales the computed cost for provider options that
 	// bill above the base rate (ElevenLabs' keyterms). It is sent rather than
@@ -176,6 +182,8 @@ func ReportedEventFrom(ev relay.Event) ReportedEvent {
 		Modality:            ev.Modality,
 		InputTokens:         ev.InputTokens,
 		CachedInputTokens:   ev.CachedInputTokens,
+		CacheWriteTokens:    ev.CacheWriteTokens,
+		CacheWrite1hTokens:  ev.CacheWrite1hTokens,
 		OutputTokens:        ev.OutputTokens,
 		AudioSeconds:        ev.AudioSeconds,
 		Characters:          ev.Characters,
@@ -252,6 +260,9 @@ func (e ReportedEvent) validate() error {
 		e.Characters < 0 || e.AudioSeconds < 0 {
 		return errors.New("quantities must not be negative")
 	}
+	if err := e.validateCacheWrites(); err != nil {
+		return err
+	}
 	// A negative multiplier would turn spend into a credit. Anything positive is
 	// allowed: a surcharge is the provider's rule, and hard-coding a ceiling here
 	// would reject a real one we have not met yet.
@@ -260,6 +271,20 @@ func (e ReportedEvent) validate() error {
 	}
 	if len(e.Metadata) > 0 && !json.Valid(e.Metadata) {
 		return errors.New("metadata must be valid JSON")
+	}
+	return nil
+}
+
+// validateCacheWrites checks writes only when they are reported, so a row from
+// a provider without them is accepted exactly as before.
+func (e ReportedEvent) validateCacheWrites() error {
+	if e.CacheWriteTokens == 0 && e.CacheWrite1hTokens == 0 {
+		return nil
+	}
+	// A negative write is caught by 1h > write, so it needs no clause.
+	if e.CacheWrite1hTokens < 0 || e.CacheWrite1hTokens > e.CacheWriteTokens ||
+		e.CachedInputTokens+e.CacheWriteTokens > e.InputTokens {
+		return errors.New("cache writes must be a part of input_tokens, and 1h writes a part of them")
 	}
 	return nil
 }
@@ -397,6 +422,8 @@ func (i *Ingest) toEvent(tenant string, e ReportedEvent) relay.Event {
 		Modality:            e.Modality,
 		InputTokens:         e.InputTokens,
 		CachedInputTokens:   e.CachedInputTokens,
+		CacheWriteTokens:    e.CacheWriteTokens,
+		CacheWrite1hTokens:  e.CacheWrite1hTokens,
 		OutputTokens:        e.OutputTokens,
 		AudioSeconds:        e.AudioSeconds,
 		Characters:          e.Characters,
@@ -450,6 +477,8 @@ func (i *Ingest) toEvent(tenant string, e ReportedEvent) relay.Event {
 		Model:               model,
 		InputTokens:         e.InputTokens,
 		CachedInputTokens:   e.CachedInputTokens,
+		CacheWriteTokens:    e.CacheWriteTokens,
+		CacheWrite1hTokens:  e.CacheWrite1hTokens,
 		OutputTokens:        e.OutputTokens,
 		TotalTokens:         e.InputTokens + e.OutputTokens,
 		AudioSeconds:        e.AudioSeconds,

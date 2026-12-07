@@ -120,6 +120,29 @@ func TestLedgerOnRealDatabase(t *testing.T) {
 		t.Errorf("group by attrs->>location: %q %d %v", loc, n, err)
 	}
 
+	// A cache write is billed above input, so the row must say how much of the
+	// prompt was written and for how long, or it cannot be reconciled.
+	t.Run("cache writes", func(t *testing.T) {
+		ev := event("anthropic-writes", time.Now())
+		ev.Provider, ev.Model = "anthropic", "claude-haiku-5-5"
+		ev.InputTokens, ev.CachedInputTokens, ev.CacheWriteTokens, ev.CacheWrite1hTokens = 2600, 2000, 500, 200
+		led := ledger.New(bobpgx.NewPool(pool), log)
+		led.Record(ctx, ev)
+		led.Close()
+		var in, cached, write, write1h int64
+		if err := pool.QueryRow(ctx, `SELECT input_tokens, cached_input_tokens, cache_write_input_tokens,
+			cache_write_1h_input_tokens FROM usage_events WHERE tenant = 'anthropic-writes'`).
+			Scan(&in, &cached, &write, &write1h); err != nil {
+			t.Fatal(err)
+		}
+		if in != 2600 || cached != 2000 || write != 500 || write1h != 200 {
+			t.Errorf("row = %d/%d/%d/%d, want 2600/2000/500/200", in, cached, write, write1h)
+		}
+		if _, err := pool.Exec(ctx, `DELETE FROM usage_events WHERE tenant = 'anthropic-writes'`); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	t.Run("retention", func(t *testing.T) {
 		old := time.Now().AddDate(0, 0, -400)
 		led := ledger.New(bobpgx.NewPool(pool), log)

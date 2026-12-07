@@ -231,6 +231,24 @@ var UsageEvents = Table[
 			Generated: false,
 			AutoIncr:  false,
 		},
+		CacheWriteInputTokens: column{
+			Name:      "cache_write_input_tokens",
+			DBType:    "bigint",
+			Default:   "0",
+			Comment:   "",
+			Nullable:  false,
+			Generated: false,
+			AutoIncr:  false,
+		},
+		CacheWrite1HInputTokens: column{
+			Name:      "cache_write_1h_input_tokens",
+			DBType:    "bigint",
+			Default:   "0",
+			Comment:   "",
+			Nullable:  false,
+			Generated: false,
+			AutoIncr:  false,
+		},
 	},
 	Indexes: usageEventIndexes{
 		PKUsageEvents: index{
@@ -371,35 +389,37 @@ var UsageEvents = Table[
 }
 
 type usageEventColumns struct {
-	ID                column
-	Tenant            column
-	SubjectUser       column
-	Feature           column
-	Module            column
-	Provider          column
-	Model             column
-	Modality          column
-	Unit              column
-	InputTokens       column
-	CachedInputTokens column
-	OutputTokens      column
-	Characters        column
-	AudioSeconds      column
-	CostUsd           column
-	CostKnown         column
-	VirtualKeyID      column
-	Metadata          column
-	OccurredAt        column
-	Source            column
-	ClientEventID     column
-	EntityType        column
-	EntityID          column
-	Attrs             column
+	ID                      column
+	Tenant                  column
+	SubjectUser             column
+	Feature                 column
+	Module                  column
+	Provider                column
+	Model                   column
+	Modality                column
+	Unit                    column
+	InputTokens             column
+	CachedInputTokens       column
+	OutputTokens            column
+	Characters              column
+	AudioSeconds            column
+	CostUsd                 column
+	CostKnown               column
+	VirtualKeyID            column
+	Metadata                column
+	OccurredAt              column
+	Source                  column
+	ClientEventID           column
+	EntityType              column
+	EntityID                column
+	Attrs                   column
+	CacheWriteInputTokens   column
+	CacheWrite1HInputTokens column
 }
 
 func (c usageEventColumns) AsSlice() []column {
 	return []column{
-		c.ID, c.Tenant, c.SubjectUser, c.Feature, c.Module, c.Provider, c.Model, c.Modality, c.Unit, c.InputTokens, c.CachedInputTokens, c.OutputTokens, c.Characters, c.AudioSeconds, c.CostUsd, c.CostKnown, c.VirtualKeyID, c.Metadata, c.OccurredAt, c.Source, c.ClientEventID, c.EntityType, c.EntityID, c.Attrs,
+		c.ID, c.Tenant, c.SubjectUser, c.Feature, c.Module, c.Provider, c.Model, c.Modality, c.Unit, c.InputTokens, c.CachedInputTokens, c.OutputTokens, c.Characters, c.AudioSeconds, c.CostUsd, c.CostKnown, c.VirtualKeyID, c.Metadata, c.OccurredAt, c.Source, c.ClientEventID, c.EntityType, c.EntityID, c.Attrs, c.CacheWriteInputTokens, c.CacheWrite1HInputTokens,
 	}
 }
 

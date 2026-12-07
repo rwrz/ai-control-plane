@@ -98,11 +98,31 @@ Trust these differently when reconciling against an invoice.
 |---|---|---|
 | OpenAI (LLM) | tokens | reported |
 | Gemini | tokens incl. thoughts, cached, tool-use | reported |
+| Anthropic | tokens: plain, cache read, cache write (5 min / 1 h), output incl. thinking | reported |
 | OpenAI Whisper | `usage.seconds` — what OpenAI charges, rounded up | reported |
 | OpenAI gpt-4o-transcribe | tokens | reported |
 | Deepgram | `metadata.duration` × channels | reported |
 | ElevenLabs TTS | characters in the request text (runes) | derived from request |
 | **ElevenLabs Scribe** | **last word timing — a FLOOR** | **inferred; send `audio_seconds`** |
+
+Anthropic's `input_tokens` counts only the plain part of the prompt. The relay
+records `input_tokens` as the sum `input_tokens + cache_read_input_tokens +
+cache_creation_input_tokens`, so it is the whole prompt as it is for every other
+provider; `cached_input_tokens` is the cache read, and `cache_write_input_tokens`
+/ `cache_write_1h_input_tokens` are the writes. A stream starts from
+`message_start` (the prompt) and each later `message_delta` replaces the fields
+it carries, so output is the last cumulative count. A stream cut before any
+`message_delta` is billed for the prompt and the token or two of output
+`message_start` reports.
+
+Claude Haiku 5.5 bills a prompt over 100K tokens at 5x its short-prompt rates.
+`pricing.toml` holds one rate per model, the short one, so such a call is
+**under-billed**; its token counts are still exact.
+
+Only `POST /v1/messages` is metered on the Anthropic route. Paid server tools
+(`usage.server_tool_use`, e.g. web search) are not priced, and the Message
+Batches API is relayed but not metered: its results arrive later as JSONL, and
+its calls log as unmetered. Use `/v1/usage/events` for either until they are.
 
 Only the Scribe row is approximate, and only until a caller supplies
 `audio_seconds`. Rows carrying a hint keep it verbatim in `metadata`, so a cost

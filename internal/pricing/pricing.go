@@ -32,6 +32,14 @@ type ModelPrice struct {
 	CachedInputPerMtok float64 `toml:"cached_input_per_mtok"`
 	OutputPerMtok      float64 `toml:"output_per_mtok"`
 
+	// Cache WRITES, for providers that bill them apart from input (Anthropic:
+	// 1.25x input for a five-minute entry, 2x for an hour). Omitted, a write
+	// falls back to the input rate and an hour-long write to the write rate, so
+	// a table that never priced writes keeps billing them as plain input — the
+	// floor, never free.
+	CacheWritePerMtok   float64 `toml:"cache_write_per_mtok"`
+	CacheWrite1hPerMtok float64 `toml:"cache_write_1h_per_mtok"`
+
 	// TTS rates. Providers publish $/1k characters; per_character exists for
 	// anyone quoting the raw rate. Set exactly one.
 	PerCharacter    float64 `toml:"per_character"`
@@ -153,6 +161,9 @@ func validateRates(name string, p ModelPrice) error {
 		return fmt.Errorf(
 			"model %q sets both per_character and per_1k_characters; set exactly one", name)
 	}
+	if p.CacheWritePerMtok < 0 || p.CacheWrite1hPerMtok < 0 {
+		return fmt.Errorf("model %q has a negative cache-write rate", name)
+	}
 	return nil
 }
 
@@ -193,22 +204,53 @@ func (c *Config) lookup(model string, t time.Time) (ModelPrice, bool) {
 //	     + cached         * cached_input_per_mtok / 1M
 //	     + output         * output_per_mtok / 1M
 func (c *Config) Cost(model string, at time.Time, input, cached, output int64) (float64, bool) {
+	return c.CostTokens(model, at, Tokens{Input: input, Cached: cached, Output: output})
+}
+
+// Tokens is one call's token counts. Input is the WHOLE prompt; Cached and
+// CacheWrite are the parts of it read from and written to a cache, and
+// CacheWrite1h is the part of CacheWrite kept for an hour rather than five
+// minutes. Providers that report neither cache leave them zero.
+type Tokens struct {
+	Input, Cached, CacheWrite, CacheWrite1h, Output int64
+}
+
+// CostTokens is Cost with cache writes:
+//
+//	plain = input - cached - write
+//	cost  = plain          * input_per_mtok
+//	      + cached         * cached_input_per_mtok
+//	      + (write - 1h)   * cache_write_per_mtok
+//	      + 1h             * cache_write_1h_per_mtok
+//	      + output         * output_per_mtok          (all / 1M)
+func (c *Config) CostTokens(model string, at time.Time, t Tokens) (float64, bool) {
 	p, ok := c.lookup(model, at)
 	if !ok {
 		return 0, false
 	}
-	cachedRate := p.CachedInputPerMtok
-	if cachedRate == 0 {
-		cachedRate = p.InputPerMtok
-	}
-	uncached := input - cached
-	if uncached < 0 {
-		uncached = 0
-	}
+	cachedRate := orRate(p.CachedInputPerMtok, p.InputPerMtok)
+	writeRate := orRate(p.CacheWritePerMtok, p.InputPerMtok)
+	write1hRate := orRate(p.CacheWrite1hPerMtok, writeRate)
+
+	// Contradictory counts are clamped rather than trusted: a negative plain
+	// part would subtract from the bill.
+	write1h := min(t.CacheWrite1h, t.CacheWrite)
+	plain := max(t.Input-t.Cached-t.CacheWrite, 0)
+
 	const mtok = 1_000_000.0
-	return float64(uncached)*p.InputPerMtok/mtok +
-		float64(cached)*cachedRate/mtok +
-		float64(output)*p.OutputPerMtok/mtok, true
+	return float64(plain)*p.InputPerMtok/mtok +
+		float64(t.Cached)*cachedRate/mtok +
+		float64(t.CacheWrite-write1h)*writeRate/mtok +
+		float64(write1h)*write1hRate/mtok +
+		float64(t.Output)*p.OutputPerMtok/mtok, true
+}
+
+// orRate returns rate, or fallback when the table left it unset.
+func orRate(rate, fallback float64) float64 {
+	if rate == 0 {
+		return fallback
+	}
+	return rate
 }
 
 // CostAudioSeconds prices STT billed by audio duration (Whisper, Deepgram,
