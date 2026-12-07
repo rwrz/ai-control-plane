@@ -1,0 +1,43 @@
+{{define "content"}}{{with .Data}}
+<section class="card">
+  <h2>Cost per entity</h2>
+  <p class="note">An entity is what callers send as <code>X-Usage-Entity-Type</code>/<code>-Id</code>: a conversation, a document, a job. Each one is summed first, then averaged, so this is what a typical entity costs — not a typical call. When the mean sits far above the median, a few entities carry the bill.</p>
+  <div class="scroll"><table class="data">
+    <thead><tr>
+      <th>Type</th><th class="num">Entities</th><th class="num">Total</th><th class="num">Mean</th><th class="num">Median</th>
+      <th class="num">p90</th><th class="num">Max</th><th class="num">Calls / entity</th><th class="num">Span</th>
+    </tr></thead>
+    <tbody>
+    {{range .Stats}}
+      <tr>
+        <td class="key"><a href="/entities?{{q $.Query "entity_type" .Type}}">{{label .Type}}</a></td>
+        <td class="num">{{count .Count}}</td><td class="num strong">{{money .Total}}</td>
+        <td class="num">{{money .Mean}}</td><td class="num">{{money .P50}}</td><td class="num">{{money .P90}}</td>
+        <td class="num">{{money .Max}}</td><td class="num">{{printf "%.1f" .MeanCalls}}</td><td class="num">{{duration .MeanDurationSecs}}</td>
+      </tr>
+    {{else}}
+      <tr><td colspan="9" class="muted">No usage in this window carries an entity.</td></tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  <p class="note">Span is first to last metered call. For live sessions it is a floor on their length: the relay only sees time spent calling a provider.</p>
+</section>
+
+<section class="card">
+  <h2>Most expensive entities</h2>
+  <div class="scroll"><table class="data">
+    <thead><tr><th>Tenant</th><th>Type</th><th>Id</th><th>Started</th><th class="num">Calls</th><th class="num">Span</th><th class="num">Cost</th></tr></thead>
+    <tbody>
+    {{range .Top}}
+      <tr>
+        <td>{{.Tenant}}</td><td>{{label .Type}}</td><td class="mono">{{.ID}}</td>
+        <td>{{local .Started $.F.Loc}}</td>
+        <td class="num">{{count .Calls}}</td><td class="num">{{duration .DurationSecs}}</td><td class="num strong">{{money .Cost}}</td>
+      </tr>
+    {{else}}
+      <tr><td colspan="7" class="muted">None.</td></tr>
+    {{end}}
+    </tbody>
+  </table></div>
+</section>
+{{end}}{{end}}

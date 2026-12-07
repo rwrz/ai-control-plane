@@ -1,0 +1,34 @@
+{{define "content"}}{{with .Data}}
+<section class="card">
+  <h2>This instance</h2>
+  <dl class="facts">
+    <dt>Version</dt><dd class="mono">{{.Version}}</dd>
+    <dt>Started</dt><dd>{{.Started.Format "2006-01-02 15:04:05 MST"}}</dd>
+    <dt>Database</dt><dd class="mono">{{.Database}}</dd>
+    <dt>Schema version</dt><dd>{{.SchemaVersion}}</dd>
+    <dt>Retention</dt><dd>{{if gt .RetentionDays 0}}{{.RetentionDays}} days{{else if eq .RetentionDays 0}}keep everything{{else}}<span class="warntext">⚠ invalid LEDGER_RETENTION_DAYS; nothing is deleted</span>{{end}}</dd>
+    <dt>Caller auth</dt><dd>{{if .Tenants}}{{if .AuthMode}}{{.AuthMode}}{{else}}enforce{{end}}{{else}}<span class="warntext">⚠ no RELAY_AUTH_KEYS: relay is unauthenticated</span>{{end}}</dd>
+    <dt>Pricing</dt><dd class="mono">{{.PricingPath}}</dd>
+  </dl>
+</section>
+
+<div class="grid2">
+<section class="card">
+  <h2>Providers</h2>
+  <table class="mini">
+    {{$t := .Targets}}
+    {{range $name := sortedKeys .Providers}}
+    <tr><td>{{$name}}</td><td>{{if index $.Data.Providers $name}}<span class="ok">● credential set</span>{{else}}<span class="muted">○ not configured</span>{{end}}</td>
+      <td>{{with index $t $name}}<span class="warntext" title="RELAY_TARGET override">→ {{.}}</span>{{end}}</td></tr>
+    {{end}}
+  </table>
+</section>
+
+<section class="card">
+  <h2>Tenants with a key</h2>
+  {{if .Tenants}}<ul class="plain">{{range .Tenants}}<li><a href="/?tenant={{.}}">{{.}}</a></li>{{end}}</ul>
+  {{else}}<p class="muted">None configured.</p>{{end}}
+  <p class="note">From <code>RELAY_AUTH_KEYS</code>. Keys themselves are never shown.</p>
+</section>
+</div>
+{{end}}{{end}}
