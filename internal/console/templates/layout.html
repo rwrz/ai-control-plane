@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>{{.Title}} · ai-control-plane</title>
+<link rel="stylesheet" href="/static/console.css">
+<script src="/static/console.js" defer></script>
+</head>
+<body data-page="{{.Page}}" data-query="{{.Query}}">
+<header class="bar">
+  <a class="mark" href="/?{{.Query}}" aria-label="ai-control-plane console, overview">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4.5-6"/><circle cx="12" cy="17" r="1.6"/></svg>
+    <span>ai-control-plane</span>
+  </a>
+  <nav class="tabs" aria-label="Pages">
+    {{- range $p := list "overview" "explore" "entities" "models" "status"}}
+    {{- $href := printf "/%s" $p}}{{if eq $p "overview"}}{{$href = "/"}}{{end}}
+    <a href="{{$href}}?{{$.Query}}" {{if eq $.Page $p}}aria-current="page"{{end}}>{{if eq $p "models"}}Models and prices{{else if eq $p "overview"}}Overview{{else if eq $p "explore"}}Explore{{else if eq $p "entities"}}Entities{{else}}Status{{end}}</a>
+    {{- end}}
+  </nav>
+  <div class="live" data-live>
+    <span class="pulse" aria-hidden="true"></span>
+    <label><span class="sr">Refresh every</span>
+      <select data-refresh aria-label="Refresh every">
+        <option value="0">Paused</option>
+        <option value="10">Every 10 s</option>
+        <option value="30">Every 30 s</option>
+        <option value="60">Every minute</option>
+        <option value="300">Every 5 min</option>
+      </select>
+    </label>
+    <span class="stamp" data-stamp>{{if not .Now.IsZero}}Updated {{.Now.Format "15:04:05"}}{{end}}</span>
+  </div>
+  <div class="progress" data-progress aria-hidden="true"></div>
+</header>
+
+{{if ne .Page "status"}}
+<form class="filters" method="get" data-filters>
+  {{if .By}}<input type="hidden" name="by" value="{{.By}}">{{end}}
+  <input type="hidden" name="range" value="{{.Range}}" data-range>
+  <div class="ranges" role="group" aria-label="Time range">
+    {{range presets}}<a href="?{{q $.Query "range" .Key "from" "" "to" ""}}" {{if eq $.Range .Key}}aria-current="true"{{end}}>{{.Label}}</a>{{end}}
+    <button type="button" data-custom {{if eq .Range "custom"}}aria-current="true"{{end}}>Dates</button>
+  </div>
+  <div class="chip dates" {{if ne .Range "custom"}}hidden{{end}} data-dates>
+    <label><span>From</span><input type="date" name="from" value="{{.FromDay}}" {{if ne .Range "custom"}}disabled{{end}}></label>
+    <label><span>to</span><input type="date" name="to" value="{{.ToDay}}" {{if ne .Range "custom"}}disabled{{end}}></label>
+  </div>
+  <button type="button" class="toggle" data-toggle aria-expanded="false">Filters{{if .Active}} <b>{{.Active}}</b>{{end}}</button>
+  <div class="fields">
+    {{template "pick" (dict "name" "tenant" "label" "Tenant" "opts" .Opts.tenant "cur" .F.Tenant "q" .Query)}}
+    {{template "pick" (dict "name" "module" "label" "Module" "opts" .Opts.module "cur" .F.Module "q" .Query)}}
+    {{template "pick" (dict "name" "feature" "label" "Feature" "opts" .Opts.feature "cur" .F.Feature "q" .Query)}}
+    {{template "pick" (dict "name" "provider" "label" "Provider" "opts" .Opts.provider "cur" .F.Provider "q" .Query)}}
+    {{template "pick" (dict "name" "model" "label" "Model" "opts" .Opts.model "cur" .F.Model "q" .Query)}}
+    {{template "pick" (dict "name" "modality" "label" "Modality" "opts" .Opts.modality "cur" .F.Modality "q" .Query)}}
+    {{template "pick" (dict "name" "entity_type" "label" "Entity" "opts" .Opts.entity_type "cur" .F.EntityType "q" .Query)}}
+    <div class="chip {{if .F.AttrKey}}set{{end}}">
+      <label><span>Attribute</span>
+        <select name="attr">
+          <option value="">Any</option>
+          {{- $cur := .F.AttrKey}}{{$found := false}}
+          {{- range .Opts.attr}}<option {{if eq . $cur}}selected{{$found = true}}{{end}}>{{.}}</option>{{end}}
+          {{- if and $cur (not $found)}}<option selected>{{$cur}}</option>{{end}}
+        </select>
+      </label>
+      {{if .F.AttrKey}}<label class="eq"><span>=</span><input name="attr_value" value="{{.F.AttrValue}}" placeholder="any value" aria-label="Value of {{.F.AttrKey}}" size="10"></label>
+      <a class="x" href="?{{q .Query "attr" "" "attr_value" ""}}" aria-label="Clear the attribute filter">×</a>{{end}}
+    </div>
+    <div class="chip {{if .F.User}}set{{end}}">
+      <label><span>User</span><input name="user" value="{{.F.User}}" placeholder="anyone" size="9"></label>
+      {{if .F.User}}<a class="x" href="?{{q .Query "user" ""}}" aria-label="Clear the user filter">×</a>{{end}}
+    </div>
+    <button type="submit" class="sr" tabindex="-1">Apply</button>
+    <div class="view">
+      {{if .Defaulted}}<span class="muted">Your saved view</span> <a href="?range=7d" data-forget-default>Forget it</a>
+      {{else}}<button type="button" class="quiet" data-save-default>Save as my default</button>{{end}}
+    </div>
+  </div>
+</form>
+{{end}}
+
+<main data-main>
+  {{if .Err}}<p class="error" role="alert">{{.Err}}</p>{{end}}
+  {{if .Data}}{{template "content" .}}{{end}}
+</main>
+<div class="tip" hidden></div>
+</body>
+</html>
+
+{{define "pick"}}
+<div class="chip {{if .cur}}set{{end}}">
+  <label><span>{{.label}}</span>
+  <select name="{{.name}}">
+    <option value="">All</option>
+    {{- $cur := .cur}}{{$found := false}}
+    {{- range .opts}}<option {{if eq . $cur}}selected{{$found = true}}{{end}}>{{.}}</option>{{end}}
+    {{- if and $cur (not $found)}}<option selected>{{$cur}}</option>{{end}}
+  </select>
+  </label>
+  {{if .cur}}<a class="x" href="?{{q .q .name ""}}" aria-label="Clear the {{lower .label}} filter">×</a>{{end}}
+</div>
+{{end}}
+
+{{define "breakdown"}}
+<section class="list">
+  <h3>{{.title}}</h3>
+  {{if .rows}}
+  <ol>
+    {{- $dim := .dim}}{{$q := .q}}
+    {{range .rows}}
+    <li>
+      <span class="name">{{if .Key}}<a href="/?{{q $q $dim .Key}}">{{.Key}}</a>{{else}}<span class="muted">(none)</span>{{end}}</span>
+      <span class="amt" data-k="{{$dim}}:{{.Key}}">{{money .CostUSD}}</span>
+      <span class="share" style="--w: {{bar .Share}}%"></span>
+    </li>
+    {{end}}
+  </ol>
+  <a class="more" href="/explore?{{q .q "by" .dim}}">All {{.plural}}</a>
+  {{else}}<p class="muted">Nothing in this window.</p>{{end}}
+</section>
+{{end}}
+
+{{define "legend"}}
+<ul class="legend">
+  {{range .}}<li><i class="sw {{.Slot}}"></i>{{.Label}} <span class="muted">{{money .Total}}</span></li>{{end}}
+</ul>
+{{end}}
+
+{{define "bypicker"}}
+<select data-by aria-label="Split by">
+  {{range .Data.Dims}}<option value="{{.Name}}" {{if eq .Name $.Data.By.Name}}selected{{end}}>{{.Label}}</option>{{end}}
+  {{range $.Opts.attr}}<option value="attr:{{.}}" {{if eq (printf "attr:%s" .) $.Data.By.Name}}selected{{end}}>Attribute {{.}}</option>{{end}}
+</select>
+{{end}}

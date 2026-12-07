@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	bobpgx "github.com/stephenafamo/bob/drivers/pgx"
 
 	"github.com/rwrz/ai-control-plane/db/migrations"
@@ -100,6 +101,7 @@ func main() {
 	// The read API needs the relay's keyring, which does not exist yet, so keep
 	// the repository and build the handler once the relay is up.
 	var usageRepo *usage.Repo
+	var pool *pgxpool.Pool
 	switch {
 	case cfg.ReportURL != "":
 		fwd, err := forward.New(forward.Config{
@@ -118,7 +120,7 @@ func main() {
 			"endpoint", cfg.ReportURL)
 
 	case cfg.DBURL != "":
-		pool, err := db.NewPool(context.Background(), cfg.DBURL)
+		pool, err = db.NewPool(context.Background(), cfg.DBURL)
 		if err != nil {
 			log.Error("db connect", "err", err)
 			os.Exit(1)
@@ -195,6 +197,8 @@ func main() {
 
 	srv := &http.Server{Handler: mux}
 
+	consoleSrv := startConsole(cfg, pool, prices, rel, log)
+
 	listener, err := netx.Listen(cfg.ListenAddr, cfg.ReusePort)
 	if err != nil {
 		log.Error("listen", "addr", cfg.ListenAddr, "err", err)
@@ -253,6 +257,9 @@ func main() {
 	//    would discard the last of it.
 	if healthSrv != nil {
 		_ = healthSrv.Close()
+	}
+	if consoleSrv != nil {
+		_ = consoleSrv.Close()
 	}
 	if onShutdown != nil {
 		onShutdown()

@@ -508,6 +508,59 @@ The full consumer contract, including `X-Usage-Request` billing hints and what
 is measured vs. inferred per provider, is in
 [`docs/metering-contract.md`](docs/metering-contract.md).
 
+### The operator console
+
+The binary serves its own console for the people who run the relay: no Grafana,
+no data-source agent, no second database credential. It opens on a separate
+address (`CONSOLE_ADDR`), behind one operator password (`CONSOLE_PASSWORD`, HTTP
+basic auth, user `admin`), so exposing it is a routing decision and never an
+accident of the relay port. Tenants never see it: they are service accounts.
+
+- **Overview.** Today's spend as a running meter, with its pace against yesterday
+  and a typical day, the last hour, the month so far and where it is heading.
+  Below: the chosen window, split by any dimension or attribute, what moved
+  against the window before, the latest calls as they are metered, and the top
+  tenants, modules, providers and models.
+- **Explore.** Group by tenant, module, feature, provider, model, modality,
+  entity type, user or any `attrs` key, with CSV export.
+- **Entities.** Cost per conversation, session or document: mean, median, p90,
+  and the most expensive ones.
+- **Models and prices.** Unpriced models first, volume in each model's billing
+  unit, and the price table with scheduled changes.
+- **Status.** Version, schema, retention, providers with a credential, tenants
+  with a key.
+
+It refreshes itself (every 10 s to 5 min, or paused), stops while the tab is
+hidden, and works on a phone. Days are cut in `CONSOLE_TIMEZONE`. Grafana keeps
+working from `deploy/grafana/` for anyone who prefers it.
+
+To look at it with fictitious data:
+
+```bash
+export SEED_DB_URL=postgresql://…@localhost/…   # an empty ledger, migrated
+go run ./cmd/seed -days 45     # 45 days of made-up usage, source='seed'
+go run ./cmd/seed -days 0 -follow &   # keep writing calls, so the meter moves
+DB_URL=$SEED_DB_URL CONSOLE_ADDR=127.0.0.1:8898 CONSOLE_PASSWORD=dev go run ./cmd/server
+```
+
+The seed reads `-db` or `SEED_DB_URL`, never the relay's `DB_URL`, and refuses
+a host other than localhost or a unix socket unless given `-not-production`.
+It refuses a ledger that holds any real row, checks again before every batch
+it writes with `-follow` (and stops when one appears), and `-wipe` removes only
+what it wrote, whatever else is there.
+
+The console reads through a pool of its own, at most 3 connections from the
+same `DB_URL`, so a slow page or a tab left refreshing never holds a
+connection the ledger writer needs. It refuses to start (and logs why) when
+`CONSOLE_ADDR` shares a port with `LISTEN_ADDR` or `HEALTH_ADDR`, and
+`CONSOLE_TIMEZONE` must name a zone (`Local` is refused, since the database
+knows no zone by that name).
+
+Migration 017 adds an index on `occurred_at` for the console. On Postgres it is
+a plain `CREATE INDEX`, which blocks inserts into `usage_events` while it builds:
+on a large ledger, run `server migrate up` in a quiet hour. CockroachDB builds the index
+online.
+
 ## Pricing
 
 [`pricing.toml`](pricing.toml) is baked into the image and can be overridden
@@ -656,6 +709,9 @@ platform-specific code such as `SO_REUSEPORT`), `make bobgen`, `make down`.
 | `HEALTH_ADDR` | — | sidecar | private per-instance health listener |
 | `LEDGER_RETENTION_DAYS` | `0` (keep all) | centre | delete `usage_events` rows older than this many days, once at boot and daily, in batches of 1000 |
 | `RELAY_TARGET_<PROVIDER>` | — | all | override a provider's base URL (`RELAY_TARGET_GEMINI=http://fake:8080`), for end-to-end tests against a fake provider. Logged loudly; an unknown provider name refuses to boot |
+| `CONSOLE_ADDR` | — | centre | address of the operator console; empty disables it. Needs `DB_URL` |
+| `CONSOLE_PASSWORD` | — | centre | the console's password (basic auth, user `admin`). The console does not start without one |
+| `CONSOLE_TIMEZONE` | `UTC` | centre | zone the console cuts days and hours in, e.g. `America/Sao_Paulo` |
 
 In Kubernetes, secrets arrive as mounted `.env` bundles
 (`internal/config/secrets.go`), and real environment variables take precedence.
@@ -671,6 +727,8 @@ internal/pricing/      pricing.toml loader + cost math
 internal/ledger/       relay.Sink → CockroachDB (async, batched, failure-collapsing logs)
 internal/forward/      relay.Sink → HTTP forwarder (sidecar mode)
 internal/usage/        POST /v1/usage/events ingest, GET /v1/usage/summary
+internal/console/      the operator console: server-rendered pages, SVG charts, live refresh
+cmd/seed/              fictitious usage for a local console (never against a real ledger)
 internal/infra/        pgx pool, schema-version check, SO_REUSEPORT listener, generated Bob models
 db/migrations/         golang-migrate SQL, one operation per file, embedded in the binary
 deploy/sidecar/        zero-downtime Docker deploy script + env template for the sidecar

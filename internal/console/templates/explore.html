@@ -1,0 +1,47 @@
+{{define "content"}}{{with .Data}}
+<section class="card">
+  <div class="cardhead">
+    <h2>Spend by
+      {{template "bypicker" $}}
+    </h2>
+    <a class="button" href="/explore?{{q $.Query "by" .By.Name "format" "csv"}}">Download CSV</a>
+  </div>
+  {{template "legend" .Legend}}
+  {{.Chart}}
+</section>
+
+<section class="card">
+  <div class="scroll"><table class="data">
+    <thead><tr>
+      <th>{{.By.Label}}</th><th class="num">Calls</th><th class="num">Unpriced</th><th class="num">Tokens</th>
+      <th class="num">Cached</th><th class="num">Audio</th><th class="num">Characters</th><th class="num">Cost</th><th>Share</th>
+    </tr></thead>
+    <tbody>
+    {{$by := .By}}
+    {{range .Rows}}
+      <tr>
+        <td class="key">{{if eq .Key otherKey}}<span class="muted">{{.Key}}</span>{{else if .Key}}<a href="/explore?{{if isAttr $by}}{{q $.Query "by" $by.Name "attr" (attrName $by) "attr_value" .Key}}{{else}}{{q $.Query "by" $by.Name (filterKey $by) .Key}}{{end}}">{{.Key}}</a>{{else}}<span class="muted">(none)</span>{{end}}</td>
+        <td class="num">{{count .Calls}}</td>
+        <td class="num {{if .Unpriced}}warntext{{end}}">{{if .Unpriced}}⚠ {{count .Unpriced}}{{else}}—{{end}}</td>
+        <td class="num">{{compact (f64 .Tokens)}}</td>
+        <td class="num">{{compact (f64 .Cached)}}</td>
+        <td class="num">{{if .AudioSeconds}}{{duration .AudioSeconds}}{{else}}—{{end}}</td>
+        <td class="num">{{compact (f64 .Characters)}}</td>
+        <td class="num strong">{{money .CostUSD}}</td>
+        <td class="barcell"><span class="sharebar" style="--w: {{bar .Share}}%"></span> <span class="muted">{{pct .Share}}</span></td>
+      </tr>
+    {{else}}
+      <tr><td colspan="9" class="muted">No usage matches these filters.</td></tr>
+    {{end}}
+    </tbody>
+    {{if .Rows}}
+    <tfoot><tr>
+      <td>Total</td><td class="num">{{count .Total.Calls}}</td><td class="num">{{count .Total.Unpriced}}</td>
+      <td class="num">{{compact (f64 .Total.Tokens)}}</td><td class="num">{{compact (f64 .Total.Cached)}}</td>
+      <td class="num">{{if .Total.AudioSeconds}}{{duration .Total.AudioSeconds}}{{else}}—{{end}}</td><td class="num">{{compact (f64 .Total.Characters)}}</td>
+      <td class="num strong">{{money .Total.CostUSD}}</td><td></td>
+    </tr></tfoot>
+    {{end}}
+  </table></div>
+</section>
+{{end}}{{end}}

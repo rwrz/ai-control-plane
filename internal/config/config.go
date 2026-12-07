@@ -68,6 +68,17 @@ type Config struct {
 	// LEDGER_RETENTION_DAYS. 0 keeps everything; -1 means the value did not
 	// parse, and main refuses to guess a deletion window.
 	RetentionDays int
+
+	// ConsoleAddr is where the operator console listens. Empty disables it.
+	// It is a separate listener so the console is never reachable through the
+	// public relay port by accident: exposing it is a deliberate routing choice.
+	ConsoleAddr string
+	// ConsolePassword gates the console (HTTP basic auth, user "admin"). The
+	// console refuses to start without one: it shows every tenant's spend.
+	ConsolePassword string
+	// ConsoleTimezone is the zone daily buckets are cut in. Days cut in UTC
+	// put an evening's traffic in the next day for anyone west of Greenwich.
+	ConsoleTimezone string
 }
 
 // Load reads configuration, first pulling in any chart-mounted secret files.
@@ -75,25 +86,28 @@ func Load() Config {
 	LoadSecretFiles()
 
 	return Config{
-		ListenAddr:    env("LISTEN_ADDR", ":8080"),
-		PricingPath:   env("PRICING_PATH", "pricing.toml"),
-		OpenAIKey:     os.Getenv("OPENAI_API_KEY"),
-		OpenRouterKey: os.Getenv("OPENROUTER_API_KEY"),
-		GoogleKey:     os.Getenv("GOOGLE_API_KEY"),
-		DeepgramKey:   os.Getenv("DEEPGRAM_API_KEY"),
-		ElevenLabsKey: os.Getenv("ELEVENLABS_API_KEY"),
-		InworldKey:    os.Getenv("INWORLD_API_KEY"),
-		AnthropicKey:  os.Getenv("ANTHROPIC_API_KEY"),
-		AuthKeys:      os.Getenv("RELAY_AUTH_KEYS"),
-		AuthMode:      os.Getenv("RELAY_AUTH_MODE"),
-		DBURL:         resolveDBURL(),
-		ReportURL:     os.Getenv("RELAY_REPORT_URL"),
-		ReportKey:     os.Getenv("RELAY_REPORT_KEY"),
-		ShutdownGrace: envDuration("SHUTDOWN_GRACE", 30*time.Second),
-		ReusePort:     os.Getenv("LISTEN_REUSE_PORT") == "true",
-		HealthAddr:    os.Getenv("HEALTH_ADDR"),
-		Targets:       targets(os.Environ()),
-		RetentionDays: retentionDays(os.Getenv("LEDGER_RETENTION_DAYS")),
+		ListenAddr:      env("LISTEN_ADDR", ":8080"),
+		PricingPath:     env("PRICING_PATH", "pricing.toml"),
+		OpenAIKey:       os.Getenv("OPENAI_API_KEY"),
+		OpenRouterKey:   os.Getenv("OPENROUTER_API_KEY"),
+		GoogleKey:       os.Getenv("GOOGLE_API_KEY"),
+		DeepgramKey:     os.Getenv("DEEPGRAM_API_KEY"),
+		ElevenLabsKey:   os.Getenv("ELEVENLABS_API_KEY"),
+		InworldKey:      os.Getenv("INWORLD_API_KEY"),
+		AnthropicKey:    os.Getenv("ANTHROPIC_API_KEY"),
+		AuthKeys:        os.Getenv("RELAY_AUTH_KEYS"),
+		AuthMode:        os.Getenv("RELAY_AUTH_MODE"),
+		DBURL:           resolveDBURL(),
+		ReportURL:       os.Getenv("RELAY_REPORT_URL"),
+		ReportKey:       os.Getenv("RELAY_REPORT_KEY"),
+		ShutdownGrace:   envDuration("SHUTDOWN_GRACE", 30*time.Second),
+		ReusePort:       os.Getenv("LISTEN_REUSE_PORT") == "true",
+		HealthAddr:      os.Getenv("HEALTH_ADDR"),
+		Targets:         targets(os.Environ()),
+		RetentionDays:   retentionDays(os.Getenv("LEDGER_RETENTION_DAYS")),
+		ConsoleAddr:     os.Getenv("CONSOLE_ADDR"),
+		ConsolePassword: os.Getenv("CONSOLE_PASSWORD"),
+		ConsoleTimezone: env("CONSOLE_TIMEZONE", "UTC"),
 	}
 }
 

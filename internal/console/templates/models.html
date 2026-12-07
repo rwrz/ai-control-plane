@@ -1,0 +1,46 @@
+{{define "content"}}{{with .Data}}
+{{if .Unpriced}}
+<section class="card alert">
+  <h2>⚠ Models without a price</h2>
+  <p class="note">These calls were recorded with an unknown cost, so every spend figure in this window is understated by their real cost. Add the model to <code>pricing.toml</code>; rows already written stay unpriced.</p>
+  <div class="scroll"><table class="data">
+    <thead><tr><th>Model</th><th>Provider</th><th>Modality</th><th class="num">Unpriced calls</th></tr></thead>
+    <tbody>{{range .Unpriced}}<tr><td class="mono">{{.Model}}</td><td>{{.Provider}}</td><td>{{.Modality}}</td><td class="num">{{count .Unpriced}}</td></tr>{{end}}</tbody>
+  </table></div>
+</section>
+{{end}}
+
+<section class="card">
+  <h2>Usage by model</h2>
+  <p class="note">Volume is in the unit each call billed in: tokens, audio seconds or characters. A model billed two ways shows one row per unit.</p>
+  <div class="scroll"><table class="data">
+    <thead><tr><th>Model</th><th>Provider</th><th>Modality</th><th class="num">Calls</th><th class="num">Volume</th><th>Unit</th><th class="num">Cost</th></tr></thead>
+    <tbody>
+    {{range .Usage}}
+      <tr>
+        <td class="key mono"><a href="/explore?{{q $.Query "model" .Model "by" "module"}}">{{.Model}}</a></td>
+        <td>{{.Provider}}</td><td>{{.Modality}}</td><td class="num">{{count .Calls}}</td>
+        <td class="num">{{if eq .Unit "seconds"}}{{duration .Volume}}{{else}}{{compact .Volume}}{{end}}</td><td>{{.Unit}}</td>
+        <td class="num strong">{{if .Unpriced}}<span class="warntext" title="{{.Unpriced}} calls unpriced">⚠ </span>{{end}}{{money .CostUSD}}</td>
+      </tr>
+    {{else}}
+      <tr><td colspan="7" class="muted">No usage.</td></tr>
+    {{end}}
+    </tbody>
+  </table></div>
+</section>
+
+<section class="card">
+  <h2>Price table</h2>
+  <p class="note">Loaded from <code>pricing.toml</code> at boot. Each call is priced at the rate in effect when it happened; scheduled changes apply from their date.</p>
+  <div class="scroll"><table class="data">
+    <thead><tr><th>Model</th><th>Rate now</th><th>Since</th><th>Scheduled</th></tr></thead>
+    <tbody>
+    {{range .Prices}}
+      <tr><td class="mono">{{.Model}}</td><td>{{.Rate}}</td><td>{{if .Since}}{{.Since}}{{else}}<span class="muted">—</span>{{end}}</td>
+        <td>{{range .Scheduled}}<div class="sched">{{.}}</div>{{else}}<span class="muted">—</span>{{end}}</td></tr>
+    {{end}}
+    </tbody>
+  </table></div>
+</section>
+{{end}}{{end}}

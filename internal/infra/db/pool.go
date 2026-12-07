@@ -13,7 +13,20 @@ import (
 // golang-migrate) are rewritten to postgres:// for pgx, which speaks the same
 // wire protocol to CockroachDB.
 func NewPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
-	pool, err := pgxpool.New(ctx, normalizeScheme(dsn))
+	return NewPoolMax(ctx, dsn, 0)
+}
+
+// NewPoolMax is NewPool holding at most maxConns connections; 0 keeps pgx's
+// default.
+func NewPoolMax(ctx context.Context, dsn string, maxConns int32) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(NormalizeScheme(dsn))
+	if err != nil {
+		return nil, err
+	}
+	if maxConns > 0 {
+		cfg.MaxConns = maxConns
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -24,7 +37,9 @@ func NewPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-func normalizeScheme(dsn string) string {
+// NormalizeScheme rewrites the cockroachdb schemes to postgres://, which pgx
+// reads; anything else is returned as given.
+func NormalizeScheme(dsn string) string {
 	for _, p := range []string{"cockroachdb://", "cockroach://"} {
 		if strings.HasPrefix(dsn, p) {
 			return "postgres://" + strings.TrimPrefix(dsn, p)

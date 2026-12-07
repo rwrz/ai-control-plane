@@ -1,0 +1,83 @@
+{{define "content"}}{{with .Data}}
+<section class="meter" aria-labelledby="meter-h">
+  <div class="reading">
+    <h1 id="meter-h">Spent today, by {{$.Now.Format "15:04"}}</h1>
+    <p class="figure" data-k="today">{{money .Pace.TodaySoFar}}</p>
+    <p class="compare">
+      {{if eq (delta .Pace.Delta) "new"}}Nothing was spent by this time yesterday.
+      {{else}}<span class="chg {{trend .Pace.Delta}}">{{delta .Pace.Delta}}</span> against yesterday by this time, {{money .Pace.YesterdaySoFar}}.{{end}}
+    </p>
+    <dl class="readouts">
+      <div><dt>Last hour</dt><dd data-k="hour">{{money .LastHour}}</dd></div>
+      <div><dt>Typical day</dt><dd>{{money .Pace.TypicalDay}}</dd></div>
+      <div><dt>{{.Month.Name}} so far</dt><dd data-k="mtd">{{money .Month.SoFar}}</dd></div>
+      <div><dt>{{.Month.Name}} at this pace</dt><dd>{{money .Month.Projected}}</dd></div>
+    </dl>
+  </div>
+  <figure class="pacefig">
+    {{.PaceSVG}}
+    <figcaption><i class="ln tdy"></i>Today <i class="ln yst"></i>Yesterday <i class="ln typ"></i>Typical day (last 7 days)</figcaption>
+  </figure>
+</section>
+
+<section class="period" aria-labelledby="period-h">
+  <div class="sect">
+    <h2 id="period-h">{{$.RangeLabel}}</h2>
+    <ul class="totals">
+      <li><b data-k="cost">{{money .Totals.CostUSD}}</b> spent</li>
+      <li><b data-k="calls">{{count .Totals.Calls}}</b> calls</li>
+      {{if gt .Savings.Saved 0.0}}<li><b>{{money .Savings.Saved}}</b> saved by prompt caching</li>{{else if gt .Savings.Lost 0.0}}<li><b>{{money .Savings.Lost}}</b> lost to prompt caching</li>{{end}}
+      {{if ge .Totals.CacheRate 0.0}}<li><b>{{pct .Totals.CacheRate}}</b> of LLM input from cache</li>{{end}}
+      {{if .Totals.Unpriced}}<li class="warn"><a href="/models?{{$.Query}}"><span aria-hidden="true">▲</span> <b>{{count .Totals.Unpriced}}</b> calls have no price, so spend is understated</a></li>{{end}}
+    </ul>
+  </div>
+  <div class="charthead">
+    <h3>Spend per {{.SeriesUnit}}, split by {{template "bypicker" $}}</h3>
+    {{template "legend" .Legend}}
+  </div>
+  {{.Chart}}
+</section>
+
+<div class="split">
+  <section class="movers" aria-labelledby="movers-h">
+    <h2 id="movers-h">What moved</h2>
+    <p class="sub">{{.By.Label}}, against {{$.PrevLabel}}</p>
+    {{if .Movers}}
+    <ol>
+      {{range .Movers}}
+      <li>
+        <span class="name">{{if .Key}}<a href="/explore?{{if isAttr $.Data.By}}{{q $.Query "by" $.Data.By.Name "attr" (attrName $.Data.By) "attr_value" .Key}}{{else}}{{q $.Query "by" $.Data.By.Name (filterKey $.Data.By) .Key}}{{end}}">{{.Key}}</a>{{else}}<span class="muted">(none)</span>{{end}}</span>
+        <span class="now">{{money .Now}}</span>
+        <span class="chg {{trend .ChangePercent}}">{{change .Change}}</span>
+        <span class="pctchg">{{delta .ChangePercent}}</span>
+      </li>
+      {{end}}
+    </ol>
+    {{else}}<p class="muted">No {{.By.Label | lower}} moved by a cent or more.</p>{{end}}
+  </section>
+
+  <section class="feed" aria-labelledby="feed-h">
+    <h2 id="feed-h">Latest calls</h2>
+    <p class="sub">As they are metered, newest first</p>
+    {{if .Tail}}
+    <ol>
+      {{range .Tail}}
+      <li>
+        <time datetime="{{.At.Format "2006-01-02T15:04:05Z07:00"}}" title="{{clock .At $.F.Loc}}">{{ago .At $.Now}}</time>
+        <span class="what"><b>{{.Tenant}}</b> {{if .Feature}}{{.Feature}}{{else}}{{.Module}}{{end}}</span>
+        <span class="model">{{.Model}} <span class="muted">{{volume .}}</span></span>
+        <span class="amt">{{if .CostKnown}}{{money .CostUSD}}{{else}}<span class="warntext" title="No price for this model">no price</span>{{end}}</span>
+      </li>
+      {{end}}
+    </ol>
+    {{else}}<p class="muted">No calls in the last 24 hours match these filters.</p>{{end}}
+  </section>
+</div>
+
+<div class="lists">
+  {{template "breakdown" (dict "title" "Tenants" "plural" "tenants" "rows" .Tenants "dim" "tenant" "q" $.Query)}}
+  {{template "breakdown" (dict "title" "Modules" "plural" "modules" "rows" .Modules "dim" "module" "q" $.Query)}}
+  {{template "breakdown" (dict "title" "Providers" "plural" "providers" "rows" .Providers "dim" "provider" "q" $.Query)}}
+  {{template "breakdown" (dict "title" "Models" "plural" "models" "rows" .Models "dim" "model" "q" $.Query)}}
+</div>
+{{end}}{{end}}

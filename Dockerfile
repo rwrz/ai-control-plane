@@ -9,8 +9,12 @@ RUN go mod download
 
 COPY . .
 
+# The release tag, shown on the console's status page; a build without one
+# falls back to the commit, or "dev".
+ARG VERSION=""
+
 # Static binary: the runtime stage has no libc.
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/server ./cmd/server
 
 # Runtime
 FROM alpine:3.20
