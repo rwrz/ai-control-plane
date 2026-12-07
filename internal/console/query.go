@@ -155,27 +155,32 @@ type Row struct {
 	Share                      float64 // of the breakdown's total cost
 }
 
-func queryBreakdown(ctx context.Context, db DB, f Filter, d Dimension, limit int) ([]Row, error) {
-	var b sqlb
-	key := b.dim(d)
-	sql := `SELECT ` + key + ` AS k, count(*),
+// rowSums are a Row's columns after its key, in the order scanRow reads them.
+const rowSums = `count(*),
 		coalesce(sum(CASE WHEN cost_known THEN 0 ELSE 1 END), 0)::int8,
 		coalesce(sum(input_tokens + output_tokens), 0)::int8,
 		coalesce(sum(cached_input_tokens), 0)::int8,
 		coalesce(sum(characters), 0)::int8,
 		coalesce(sum(audio_seconds), 0)::float8,
-		coalesce(sum(cost_usd), 0)::float8
+		coalesce(sum(cost_usd), 0)::float8`
+
+func scanRow(r pgx.CollectableRow) (Row, error) {
+	var x Row
+	err := r.Scan(&x.Key, &x.Calls, &x.Unpriced, &x.Tokens, &x.Cached, &x.Characters, &x.AudioSeconds, &x.CostUSD)
+	return x, err
+}
+
+func queryBreakdown(ctx context.Context, db DB, f Filter, d Dimension, limit int) ([]Row, error) {
+	var b sqlb
+	key := b.dim(d)
+	sql := `SELECT ` + key + ` AS k, ` + rowSums + `
 		FROM usage_events` + b.where(f) + `
 		GROUP BY k ORDER BY 8 DESC, k LIMIT ` + strconv.Itoa(limit)
 	rows, err := db.Query(ctx, sql, b.args...)
 	if err != nil {
 		return nil, err
 	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Row, error) {
-		var x Row
-		err := r.Scan(&x.Key, &x.Calls, &x.Unpriced, &x.Tokens, &x.Cached, &x.Characters, &x.AudioSeconds, &x.CostUSD)
-		return x, err
-	})
+	out, err := pgx.CollectRows(rows, scanRow)
 	if err != nil {
 		return nil, err
 	}
@@ -189,6 +194,86 @@ func queryBreakdown(ctx context.Context, db DB, f Filter, d Dimension, limit int
 		}
 	}
 	return out, nil
+}
+
+// queryRollup is the whole window as one Row, keyed "", for what a capped
+// breakdown leaves out.
+func queryRollup(ctx context.Context, db DB, f Filter) (Row, error) {
+	var b sqlb
+	rows, err := db.Query(ctx, `SELECT ''::text, `+rowSums+` FROM usage_events`+b.where(f), b.args...)
+	if err != nil {
+		return Row{}, err
+	}
+	return pgx.CollectExactlyOneRow(rows, scanRow)
+}
+
+// foldRest appends what the rows leave out of total as one OtherKey row, and
+// shares every row against total rather than against the rows kept.
+func foldRest(rows []Row, total Row) []Row {
+	rest := total
+	rest.Key = OtherKey
+	for _, x := range rows {
+		rest.Calls -= x.Calls
+		rest.Unpriced -= x.Unpriced
+		rest.Tokens -= x.Tokens
+		rest.Cached -= x.Cached
+		rest.Characters -= x.Characters
+		rest.AudioSeconds -= x.AudioSeconds
+		rest.CostUSD -= x.CostUSD
+	}
+	// Calls, not cost: integers subtract exactly, and a cut key can cost $0.
+	if rest.Calls > 0 {
+		rows = append(rows, rest)
+	}
+	for i := range rows {
+		rows[i].Share = 0
+		if total.CostUSD > 0 {
+			rows[i].Share = rows[i].CostUSD / total.CostUSD
+		}
+	}
+	return rows
+}
+
+// queryMovers sums each key over both windows in one pass and keeps the keys
+// whose spend changed most, so a key that ranks low in either window is still
+// compared with what it really spent in the other.
+func queryMovers(ctx context.Context, db DB, cur, prev Filter, d Dimension, limit int) (now, before []Row, err error) {
+	var b sqlb
+	key := b.dim(d)
+	in := func(w Filter) string {
+		return "occurred_at >= " + b.arg(w.From) + " AND occurred_at < " + b.arg(w.To)
+	}
+	inCur, inPrev := in(cur), in(prev)
+	span := cur
+	if prev.From.Before(span.From) {
+		span.From = prev.From
+	}
+	if prev.To.After(span.To) {
+		span.To = prev.To
+	}
+	sql := `SELECT k, n, p FROM (
+		SELECT ` + key + ` AS k,
+			coalesce(sum(cost_usd) FILTER (WHERE ` + inCur + `), 0)::float8 AS n,
+			coalesce(sum(cost_usd) FILTER (WHERE ` + inPrev + `), 0)::float8 AS p
+		FROM usage_events` + b.where(span) + ` GROUP BY k) s
+		ORDER BY abs(n - p) DESC, k LIMIT ` + strconv.Itoa(limit)
+	rows, err := db.Query(ctx, sql, b.args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	pairs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) ([2]Row, error) {
+		var x [2]Row
+		err := r.Scan(&x[0].Key, &x[0].CostUSD, &x[1].CostUSD)
+		x[1].Key = x[0].Key
+		return x, err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range pairs {
+		now, before = append(now, x[0]), append(before, x[1])
+	}
+	return now, before, nil
 }
 
 // Series is cost over time, one line per key, on a shared bucket axis.

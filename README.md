@@ -537,14 +537,29 @@ working from `deploy/grafana/` for anyone who prefers it.
 To look at it with fictitious data:
 
 ```bash
-export DB_URL=postgresql://…   # an empty ledger, migrated
+export SEED_DB_URL=postgresql://…@localhost/…   # an empty ledger, migrated
 go run ./cmd/seed -days 45     # 45 days of made-up usage, source='seed'
 go run ./cmd/seed -days 0 -follow &   # keep writing calls, so the meter moves
-CONSOLE_ADDR=127.0.0.1:8898 CONSOLE_PASSWORD=dev go run ./cmd/server
+DB_URL=$SEED_DB_URL CONSOLE_ADDR=127.0.0.1:8898 CONSOLE_PASSWORD=dev go run ./cmd/server
 ```
 
-The seed refuses a ledger that holds any real row, and `-wipe` removes only
-what it wrote.
+The seed reads `-db` or `SEED_DB_URL`, never the relay's `DB_URL`, and refuses
+a host other than localhost or a unix socket unless given `-not-production`.
+It refuses a ledger that holds any real row, checks again before every batch
+it writes with `-follow` (and stops when one appears), and `-wipe` removes only
+what it wrote, whatever else is there.
+
+The console reads through a pool of its own, at most 3 connections from the
+same `DB_URL`, so a slow page or a tab left refreshing never holds a
+connection the ledger writer needs. It refuses to start (and logs why) when
+`CONSOLE_ADDR` shares a port with `LISTEN_ADDR` or `HEALTH_ADDR`, and
+`CONSOLE_TIMEZONE` must name a zone (`Local` is refused, since the database
+knows no zone by that name).
+
+Migration 017 adds an index on `occurred_at` for the console. On Postgres it is
+a plain `CREATE INDEX`, which blocks inserts into `usage_events` while it builds:
+on a large ledger, run `server migrate up` in a quiet hour. CockroachDB builds the index
+online.
 
 ## Pricing
 

@@ -196,7 +196,8 @@ func previous(f Filter) Filter {
 	return f
 }
 
-// CacheSavings is what cached input saved, at today's rates.
+// CacheSavings is what prompt caching saved, at today's rates. Saved is
+// negative when writing the cache cost more than reading it saved.
 type CacheSavings struct {
 	Saved        float64
 	CachedTokens int64
@@ -204,47 +205,54 @@ type CacheSavings struct {
 
 func queryCacheSavings(ctx context.Context, db DB, f Filter, prices *pricing.Config, now time.Time) (CacheSavings, error) {
 	var b sqlb
-	sql := `SELECT model, coalesce(sum(cached_input_tokens), 0)::int8 FROM usage_events` + b.where(f) +
-		` AND modality = 'llm' AND cached_input_tokens > 0 GROUP BY model`
+	sql := `SELECT model, coalesce(sum(input_tokens), 0)::int8, coalesce(sum(cached_input_tokens), 0)::int8,
+		coalesce(sum(cache_write_input_tokens), 0)::int8, coalesce(sum(cache_write_1h_input_tokens), 0)::int8
+		FROM usage_events` + b.where(f) +
+		` AND modality = 'llm' AND (cached_input_tokens > 0 OR cache_write_input_tokens > 0) GROUP BY model`
 	rows, err := db.Query(ctx, sql, b.args...)
 	if err != nil {
 		return CacheSavings{}, err
 	}
 	type mc struct {
-		model  string
-		tokens int64
+		model string
+		t     pricing.Tokens
 	}
 	got, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (mc, error) {
 		var x mc
-		err := r.Scan(&x.model, &x.tokens)
+		err := r.Scan(&x.model, &x.t.Input, &x.t.Cached, &x.t.CacheWrite, &x.t.CacheWrite1h)
 		return x, err
 	})
 	if err != nil {
 		return CacheSavings{}, err
 	}
-	byModel := map[string]int64{}
+	byModel := map[string]pricing.Tokens{}
 	for _, x := range got {
-		byModel[x.model] = x.tokens
+		byModel[x.model] = x.t
 	}
 	return cacheSavings(prices, now, byModel), nil
 }
 
-// cacheSavings prices each model's cached tokens twice, as plain input and as
-// cached input, through the same Cost the ledger uses, so a model with no
-// cached rate saves nothing instead of being assumed free.
-func cacheSavings(prices *pricing.Config, at time.Time, cachedByModel map[string]int64) CacheSavings {
+// Lost is a negative saving as a positive amount, for the page to say "lost".
+func (s CacheSavings) Lost() float64 { return -s.Saved }
+
+// cacheSavings prices each model's input twice through the CostTokens the
+// ledger uses: as if nothing were cached, and as it was read and written. A
+// model with no cached rate saves nothing instead of being assumed free, and
+// writes priced above input can make the saving negative. Output is left out
+// of both: caching does not change it.
+func cacheSavings(prices *pricing.Config, at time.Time, byModel map[string]pricing.Tokens) CacheSavings {
 	var s CacheSavings
 	if prices == nil {
 		return s
 	}
-	for model, tokens := range cachedByModel {
-		full, ok := prices.Cost(model, at, tokens, 0, 0)
+	for model, tk := range byModel {
+		plain, ok := prices.CostTokens(model, at, pricing.Tokens{Input: tk.Input})
 		if !ok {
 			continue
 		}
-		cached, _ := prices.Cost(model, at, tokens, tokens, 0)
-		s.Saved += full - cached
-		s.CachedTokens += tokens
+		actual, _ := prices.CostTokens(model, at, pricing.Tokens{Input: tk.Input, Cached: tk.Cached, CacheWrite: tk.CacheWrite, CacheWrite1h: tk.CacheWrite1h})
+		s.Saved += plain - actual
+		s.CachedTokens += tk.Cached
 	}
 	return s
 }

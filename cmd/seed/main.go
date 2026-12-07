@@ -1,15 +1,16 @@
 // Command seed fills a ledger with fictitious usage, so the console can be
 // looked at without production data.
 //
-//	go run ./cmd/seed -db "$DB_URL" -days 45
+//	go run ./cmd/seed -db "$SEED_DB_URL" -days 45
 //
 // Every row it writes has source='seed', and -wipe removes exactly those. It
-// refuses to touch a ledger that holds anything else: fake spend mixed into
-// real spend cannot be told apart afterwards by anyone reading a total.
+// refuses to write into a ledger that holds anything else: fake spend mixed
+// into real spend cannot be told apart afterwards by anyone reading a total.
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -18,9 +19,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/rwrz/ai-control-plane/internal/infra/db"
 	"github.com/rwrz/ai-control-plane/internal/pricing"
 )
 
@@ -36,19 +37,24 @@ type event struct {
 }
 
 func main() {
-	dsn := flag.String("db", os.Getenv("DB_URL"), "ledger DSN")
+	dsnFlag := flag.String("db", "", "ledger DSN; SEED_DB_URL otherwise (never DB_URL)")
+	notProduction := flag.Bool("not-production", false, "allow a host other than localhost: you vouch it holds no real ledger")
 	days := flag.Int("days", 45, "days of history to generate, ending now")
 	scale := flag.Float64("scale", 1, "volume multiplier")
-	wipe := flag.Bool("wipe", false, "delete previously seeded rows first")
+	wipeFirst := flag.Bool("wipe", false, "delete previously seeded rows first")
 	follow := flag.Bool("follow", false, "after seeding, keep writing calls as they would happen, until interrupted")
 	pricingPath := flag.String("pricing", "pricing.toml", "price table used to cost the rows")
 	flag.Parse()
-	if *dsn == "" {
-		log.Fatal("set -db or DB_URL")
+	dsn, err := seedDSN(*dsnFlag, os.Getenv)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := checkHost(dsn, *notProduction); err != nil {
+		log.Fatal(err)
 	}
 
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, *dsn)
+	pool, err := pgxpool.New(ctx, db.NormalizeScheme(dsn))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -58,19 +64,12 @@ func main() {
 		log.Fatal(err)
 	}
 
-	var foreign int64
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM usage_events WHERE source <> $1`, source).Scan(&foreign); err != nil {
-		log.Fatal(err)
-	}
-	if foreign > 0 {
-		log.Fatalf("refusing to seed: this ledger already holds %d real rows", foreign)
-	}
-	if *wipe {
-		tag, err := pool.Exec(ctx, `DELETE FROM usage_events WHERE source = $1`, source)
+	if *wipeFirst {
+		n, err := wipe(ctx, pool)
 		if err != nil {
 			log.Fatal(err)
 		}
-		log.Printf("wiped %d seeded rows", tag.RowsAffected())
+		log.Printf("wiped %d seeded rows", n)
 	}
 
 	rng := rand.New(rand.NewPCG(7, 11))
@@ -91,9 +90,9 @@ func main() {
 		rows = append(rows, r)
 		spend += cost
 	}
-	n, err := write(ctx, pool, rows)
+	n, err := writeBatch(ctx, pool, rows)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("refusing to seed: %v", err)
 	}
 	fmt.Printf("seeded %d events over %d days, $%.2f in fictitious spend\n", n, *days, spend)
 	if *follow {
@@ -277,10 +276,6 @@ func row(prices *pricing.Config, e event) ([]any, float64) {
 	}, cost
 }
 
-func write(ctx context.Context, pool *pgxpool.Pool, rows [][]any) (int64, error) {
-	return pool.CopyFrom(ctx, pgx.Identifier{"usage_events"}, columns, pgx.CopyFromRows(rows))
-}
-
 // followNow keeps the ledger moving, so a console on auto-refresh has
 // something to show. Calls stamped in the future (a session's later turns)
 // are dropped: the meter must never run ahead of the clock.
@@ -299,7 +294,10 @@ func followNow(ctx context.Context, pool *pgxpool.Pool, prices *pricing.Config, 
 			r, _ := row(prices, e)
 			rows = append(rows, r)
 		}
-		if _, err := write(ctx, pool, rows); err != nil {
+		if _, err := writeBatch(ctx, pool, rows); errors.Is(err, errRealRows) {
+			log.Printf("stopped following: %v", err)
+			return
+		} else if err != nil {
 			log.Fatal(err)
 		}
 	}

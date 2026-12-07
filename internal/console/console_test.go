@@ -295,11 +295,11 @@ func TestMoversRankByMoneyAndSkipRounding(t *testing.T) {
 func TestComparableWindow(t *testing.T) {
 	from := time.Date(2026, 12, 7, 0, 0, 0, 0, saoPaulo)
 	to := from.Add(15 * time.Hour)
-	f := comparable(view{Range: "today", F: Filter{From: from, To: to}})
+	_, f := moverWindows(view{Range: "today", F: Filter{Loc: saoPaulo, From: from, To: to}}, to)
 	if !f.From.Equal(from.AddDate(0, 0, -1)) || !f.To.Equal(to.AddDate(0, 0, -1)) {
 		t.Errorf("today compares with %v–%v, want the same hours yesterday", f.From, f.To)
 	}
-	f = comparable(view{Range: "7d", F: Filter{From: from, To: to}})
+	_, f = moverWindows(view{Range: "7d", F: Filter{Loc: saoPaulo, From: from, To: to}}, to)
 	if !f.From.Equal(from.Add(-15*time.Hour)) || !f.To.Equal(from) {
 		t.Errorf("a window compares with %v–%v, want the one just before", f.From, f.To)
 	}
@@ -325,15 +325,34 @@ output_per_mtok = 4.0
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := cacheSavings(prices, time.Now(), map[string]int64{"cached": 2_000_000, "nocache": 1_000_000, "unknown": 5_000_000})
+	read := func(n int64) pricing.Tokens { return pricing.Tokens{Input: n, Cached: n} }
+	s := cacheSavings(prices, time.Now(), map[string]pricing.Tokens{"cached": read(2_000_000), "nocache": read(1_000_000), "unknown": read(5_000_000)})
 	if math.Abs(s.Saved-1.8) > 1e-9 {
 		t.Errorf("saved %v, want 2M tokens × $0.90/M; a model with no cached rate saves nothing", s.Saved)
 	}
 	if s.CachedTokens != 3_000_000 {
 		t.Errorf("counted %d tokens; an unpriced model cannot be counted", s.CachedTokens)
 	}
-	if cacheSavings(nil, time.Now(), map[string]int64{"cached": 1}).Saved != 0 {
+	if cacheSavings(nil, time.Now(), map[string]pricing.Tokens{"cached": read(1)}).Saved != 0 {
 		t.Error("no price table, no savings")
+	}
+}
+
+// Writing a cache costs more than plain input; a window that wrote more than
+// it read lost money to caching, and the page must not call that a saving.
+func TestCacheSavingsCountsWhatTheWritesCost(t *testing.T) {
+	haiku := &pricing.Config{Models: map[string]pricing.ModelPrice{"claude-haiku-5-5": {
+		InputPerMtok: 0.10, CachedInputPerMtok: 0.01, CacheWritePerMtok: 0.125, CacheWrite1hPerMtok: 0.20, OutputPerMtok: 0.50,
+	}}}
+	s := cacheSavings(haiku, time.Now(), map[string]pricing.Tokens{"claude-haiku-5-5": {
+		Input: 1_000_000, Cached: 100_000, CacheWrite: 900_000, CacheWrite1h: 900_000, Output: 5_000,
+	}})
+	// Nothing cached: 1M × $0.10 = $0.100. Actual: 100k × $0.01 + 900k × $0.20 = $0.181.
+	if math.Abs(s.Saved-(-0.081)) > 1e-9 {
+		t.Errorf("saved %v, want -0.081", s.Saved)
+	}
+	if s.Lost() <= 0 {
+		t.Errorf("lost %v, want a positive loss", s.Lost())
 	}
 }
 
@@ -700,3 +719,66 @@ func TestSignedPercentAgreesWithTrend(t *testing.T) {
 	}
 }
 
+func TestTodayComparesWithYesterdayOnTheConsoleClock(t *testing.T) {
+	ny := mustZone("America/New_York")
+	// 1 Nov 2026 is 25 hours long in New York; the clock reads UTC, as a server's does.
+	now := time.Date(2026, 11, 1, 15, 30, 0, 0, ny).UTC()
+	_, prev := moverWindows(view{Range: "today", F: Filter{Loc: ny, From: localMidnight(now, ny), To: now}}, now)
+	if want := time.Date(2026, 10, 31, 15, 30, 0, 0, ny); !prev.To.Equal(want) {
+		t.Errorf("yesterday by this time ends %v, want %v", prev.To.In(ny), want)
+	}
+}
+
+func TestARangeEndingAfterNowComparesWhatHasRun(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 30, 0, 0, saoPaulo)
+	from := time.Date(2026, 12, 6, 0, 0, 0, 0, saoPaulo)
+	to := time.Date(2026, 12, 9, 0, 0, 0, 0, saoPaulo)
+	v := view{Range: "custom", F: Filter{Loc: saoPaulo, From: from, To: to}}
+	cur, prev := moverWindows(v, now)
+	if !cur.To.Equal(now) || !prev.To.Equal(from) || !prev.From.Equal(from.Add(-39*time.Hour-30*time.Minute)) {
+		t.Errorf("compares %v–%v with %v–%v", cur.From, cur.To, prev.From, prev.To)
+	}
+	if _, words := rangeWords(v, now); words != "the 1 day 15 h 30 min before 6 Dec, as long as the range has run" {
+		t.Errorf("compared window in words: %q", words)
+	}
+	// Wholly in the future: nothing has run, so nothing compares.
+	v.F.From = to.AddDate(0, 0, -1)
+	cur, prev = moverWindows(v, now)
+	if cur.To.After(cur.From) || prev.To.After(prev.From) {
+		t.Errorf("a future range compared %v–%v with %v–%v", cur.From, cur.To, prev.From, prev.To)
+	}
+}
+
+func TestBasicAuthNeedsTheAdminUser(t *testing.T) {
+	h := newConsole(t, Config{Password: "right"}).Handler()
+	for user, want := range map[string]int{"admin": 200, "root": 401, "": 401, "admin ": 401} {
+		req := httptest.NewRequest("GET", "/status", nil)
+		req.SetBasicAuth(user, "right")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("user %q: status %d, want %d", user, rec.Code, want)
+		}
+	}
+}
+
+func TestDescribeRateShowsCacheWrites(t *testing.T) {
+	got := describeRate(pricing.ModelPrice{InputPerMtok: 0.1, CachedInputPerMtok: 0.01, CacheWritePerMtok: 0.125, CacheWrite1hPerMtok: 0.2, OutputPerMtok: 0.5})
+	if want := "$0.1 in/Mtok · $0.01 cached/Mtok · $0.125 cache write/Mtok · $0.2 1h cache write/Mtok · $0.5 out/Mtok"; got != want {
+		t.Errorf("rate %q, want %q", got, want)
+	}
+}
+
+func TestSpanWords(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		24 * time.Hour:                  "1 day",
+		49*time.Hour + time.Minute:      "2 days 1 h 1 min",
+		30 * time.Minute:                "30 min",
+		time.Hour + 29*time.Second:      "1 h",
+		2*24*time.Hour + 30*time.Second: "2 days 1 min",
+	} {
+		if got := spanWords(d); got != want {
+			t.Errorf("spanWords(%v) = %q, want %q", d, got, want)
+		}
+	}
+}

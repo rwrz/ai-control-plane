@@ -26,7 +26,7 @@
     <ul class="totals">
       <li><b data-k="cost">{{money .Totals.CostUSD}}</b> spent</li>
       <li><b data-k="calls">{{count .Totals.Calls}}</b> calls</li>
-      {{if gt .Savings.Saved 0.0}}<li><b>{{money .Savings.Saved}}</b> saved by prompt caching</li>{{end}}
+      {{if gt .Savings.Saved 0.0}}<li><b>{{money .Savings.Saved}}</b> saved by prompt caching</li>{{else if gt .Savings.Lost 0.0}}<li><b>{{money .Savings.Lost}}</b> lost to prompt caching</li>{{end}}
       {{if ge .Totals.CacheRate 0.0}}<li><b>{{pct .Totals.CacheRate}}</b> of LLM input from cache</li>{{end}}
       {{if .Totals.Unpriced}}<li class="warn"><a href="/models?{{$.Query}}"><span aria-hidden="true">▲</span> <b>{{count .Totals.Unpriced}}</b> calls have no price, so spend is understated</a></li>{{end}}
     </ul>

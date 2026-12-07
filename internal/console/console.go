@@ -107,13 +107,16 @@ func (c *Console) Handler() http.Handler {
 // console is read-only (so there is nothing for CSRF to forge), and it is meant
 // to sit behind TLS terminated by the proxy in front of it.
 func (c *Console) secure(next http.Handler) http.Handler {
-	want := sha256.Sum256([]byte(c.cfg.Password))
+	wantUser, want := sha256.Sum256([]byte(consoleUser)), sha256.Sum256([]byte(c.cfg.Password))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, pass, ok := r.BasicAuth()
+		user, pass, ok := r.BasicAuth()
 		// Hashing both sides makes the comparison constant-time regardless of
 		// length, which subtle.ConstantTimeCompare alone is not.
-		got := sha256.Sum256([]byte(pass))
-		if !ok || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+		gotUser, got := sha256.Sum256([]byte(user)), sha256.Sum256([]byte(pass))
+		// Both compared before either is judged, so the time taken does not say
+		// which one was wrong.
+		match := subtle.ConstantTimeCompare(gotUser[:], wantUser[:]) & subtle.ConstantTimeCompare(got[:], want[:])
+		if !ok || match != 1 {
 			w.Header().Set("WWW-Authenticate", `Basic realm="ai-control-plane console", charset="UTF-8"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -126,6 +129,10 @@ func (c *Console) secure(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// consoleUser is the one operator login, as the README and CONSOLE_PASSWORD's
+// documentation name it.
+const consoleUser = "admin"
 
 // view is what every page template receives.
 type view struct {
@@ -345,14 +352,10 @@ func (c *Console) overview(w http.ResponseWriter, r *http.Request) {
 	d.Chart, d.Legend = StackedBars(s)
 	d.SeriesUnit = s.Unit
 
-	cur, err := queryBreakdown(ctx, c.cfg.DB, v.F, by, moverScope)
+	curW, prevW := moverWindows(v, now)
+	cur, prev, err := queryMovers(ctx, c.cfg.DB, curW, prevW, by, moverScope)
 	if err != nil {
-		c.fail(w, v, "this period", err)
-		return
-	}
-	prev, err := queryBreakdown(ctx, c.cfg.DB, comparable(v), by, moverScope)
-	if err != nil {
-		c.fail(w, v, "the previous period", err)
+		c.fail(w, v, "what moved", err)
 		return
 	}
 	d.Movers = movers(cur, prev)
@@ -375,9 +378,8 @@ func (c *Console) overview(w http.ResponseWriter, r *http.Request) {
 	c.render(w, v)
 }
 
-// moverScope is how many keys each period contributes to the comparison. A
-// key outside it in one period and inside in the other still compares
-// correctly: it is absent from one side, which reads as new or gone.
+// moverScope is how many keys the comparison reads. They come ranked by how
+// much their spend changed, so the keys left out moved less than any kept.
 const moverScope = 200
 
 func startOfMonth(t time.Time, loc *time.Location) time.Time {
@@ -395,8 +397,8 @@ type exploreData struct {
 }
 
 // exploreLimit caps the table. Past it the long tail is noise on a screen; the
-// CSV export carries the same cap plus the folded total, so nothing is lost
-// silently.
+// table and the CSV fold it into one "other" row, so the total and the shares
+// still cover the whole window.
 const exploreLimit = 500
 
 func (c *Console) explore(w http.ResponseWriter, r *http.Request) {
@@ -416,15 +418,11 @@ func (c *Console) explore(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, v, "breakdown", err)
 		return
 	}
-	for _, x := range d.Rows {
-		d.Total.Calls += x.Calls
-		d.Total.Unpriced += x.Unpriced
-		d.Total.Tokens += x.Tokens
-		d.Total.Cached += x.Cached
-		d.Total.Characters += x.Characters
-		d.Total.AudioSeconds += x.AudioSeconds
-		d.Total.CostUSD += x.CostUSD
+	if d.Total, err = queryRollup(ctx, c.cfg.DB, v.F); err != nil {
+		c.fail(w, v, "total", err)
+		return
 	}
+	d.Rows = foldRest(d.Rows, d.Total)
 	if r.URL.Query().Get("format") == "csv" {
 		writeCSV(w, by, d.Rows)
 		return
@@ -560,6 +558,8 @@ func describeRate(m pricing.ModelPrice) string {
 	}
 	add(m.InputPerMtok, "in/Mtok")
 	add(m.CachedInputPerMtok, "cached/Mtok")
+	add(m.CacheWritePerMtok, "cache write/Mtok")
+	add(m.CacheWrite1hPerMtok, "1h cache write/Mtok")
 	add(m.OutputPerMtok, "out/Mtok")
 	add(m.PerCharacter, "/char")
 	add(m.Per1kCharacters, "/1k chars")
@@ -694,6 +694,7 @@ var funcs = template.FuncMap{
 		return m
 	},
 	"lower":    strings.ToLower,
+	"otherKey": func() string { return OtherKey },
 	"delta":    signedPercent,
 	"trend":    trend,
 	"change":   signedMoney,
@@ -719,6 +720,9 @@ func rangeWords(v view, now time.Time) (string, string) {
 		if from.Format("2006-01-02") == to.Format("2006-01-02") {
 			label = from.Format("2 Jan 2006")
 		}
+		if v.F.To.After(now) && now.After(v.F.From) {
+			return label, "the " + spanWords(now.Sub(v.F.From)) + " before " + from.Format("2 Jan") + ", as long as the range has run"
+		}
 		return label, fmt.Sprintf("the %d days before", max(days, 1))
 	}
 	for _, p := range rangePresets {
@@ -733,15 +737,46 @@ func rangeWords(v view, now time.Time) (string, string) {
 	return "", ""
 }
 
-// comparable is the window the movers compare against. Today compares with
-// the same hours of yesterday; any other window with the one just before it.
-func comparable(v view) Filter {
-	if v.Range == "today" {
-		f := v.F
-		f.From, f.To = f.From.AddDate(0, 0, -1), f.To.AddDate(0, 0, -1)
-		return f
+// moverWindows are the two windows "What moved" compares. The current one
+// stops at now: a range ending later is only partly over, and its part against
+// a whole window would read as a fall. Today compares with the same hours of
+// yesterday on the console's clock, so a DST change does not move "this time
+// yesterday" by an hour; any other window with as much time just before it.
+func moverWindows(v view, now time.Time) (cur, prev Filter) {
+	cur = v.F
+	if cur.To.After(now) {
+		cur.To = now
 	}
-	return previous(v.F)
+	if cur.To.Before(cur.From) {
+		cur.To = cur.From
+	}
+	if v.Range == "today" {
+		prev = cur
+		prev.From = cur.From.In(cur.Loc).AddDate(0, 0, -1)
+		prev.To = cur.To.In(cur.Loc).AddDate(0, 0, -1)
+		return cur, prev
+	}
+	return cur, previous(cur)
+}
+
+// spanWords writes a length of time as a person reads one: "1 day 15 h 30 min".
+func spanWords(d time.Duration) string {
+	d = d.Round(time.Minute)
+	days, h, m := int(d/(24*time.Hour)), int(d%(24*time.Hour)/time.Hour), int(d%time.Hour/time.Minute)
+	var parts []string
+	switch {
+	case days == 1:
+		parts = append(parts, "1 day")
+	case days > 1:
+		parts = append(parts, strconv.Itoa(days)+" days")
+	}
+	if h > 0 {
+		parts = append(parts, strconv.Itoa(h)+" h")
+	}
+	if m > 0 {
+		parts = append(parts, strconv.Itoa(m)+" min")
+	}
+	return strings.Join(parts, " ")
 }
 
 // signedPercent writes a change as "+23%" or "−12%", and "new" when there was

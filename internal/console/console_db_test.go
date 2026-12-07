@@ -76,7 +76,7 @@ type row struct {
 	known                                bool
 	at                                   time.Time
 	entityType, entityID, location       string
-	input, cached                        int64
+	input, cached, write, write1h        int64
 }
 
 func insert(t *testing.T, pool *pgxpool.Pool, rows ...row) {
@@ -96,10 +96,11 @@ func insert(t *testing.T, pool *pgxpool.Pool, rows ...row) {
 		}
 		_, err := pool.Exec(context.Background(), `INSERT INTO usage_events
 			(tenant, module, feature, provider, model, modality, unit, input_tokens, cached_input_tokens,
-			 cost_usd, cost_known, occurred_at, entity_type, entity_id, attrs)
-			VALUES ($1, $2, $3, 'gemini', $4, 'llm', $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+			 cost_usd, cost_known, occurred_at, entity_type, entity_id, attrs,
+			 cache_write_input_tokens, cache_write_1h_input_tokens)
+			VALUES ($1, $2, $3, 'gemini', $4, 'llm', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 			r.tenant, r.module, r.feature, r.model, unit, r.input, r.cached, r.cost, r.known, r.at,
-			entityType, entityID, attrs)
+			entityType, entityID, attrs, r.write, r.write1h)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -363,4 +364,106 @@ func TestMonthToDateStartsAtLocalMidnightOnTheFirst(t *testing.T) {
 	h := newConsole(t, Config{DB: pool, Now: func() time.Time { return now }}).Handler()
 	_, body, _ := get(t, h, "/?range=today")
 	mustContain(t, "month to date", body, `data-k="mtd">$2.00<`)
+}
+
+func TestOverviewShowsWhatCacheWritesLost(t *testing.T) {
+	pool := freshLedger(t)
+	now := time.Date(2026, 12, 7, 15, 30, 0, 0, saoPaulo)
+	insert(t, pool, row{tenant: "a", module: "m", feature: "f", model: "claude-haiku-5-5", cost: 0.181, known: true,
+		at: now.Add(-time.Hour), input: 1_000_000, cached: 100_000, write: 900_000, write1h: 900_000})
+	prices := &pricing.Config{Models: map[string]pricing.ModelPrice{"claude-haiku-5-5": {
+		InputPerMtok: 0.10, CachedInputPerMtok: 0.01, CacheWritePerMtok: 0.125, CacheWrite1hPerMtok: 0.20,
+	}}}
+	h := newConsole(t, Config{DB: pool, Prices: prices, Now: func() time.Time { return now }}).Handler()
+	_, body, _ := get(t, h, "/?range=today")
+	mustContain(t, "cache loss", body, "$0.08</b> lost to prompt caching")
+	if strings.Contains(body, "saved by prompt caching") {
+		t.Error("a window that paid more for caching than it saved reported a saving")
+	}
+}
+
+// Explore shows the top keys only; what it cuts must still be in the total,
+// the shares and the export, or the long tail silently disappears.
+func TestExploreFoldsTheKeysPastTheLimit(t *testing.T) {
+	pool := freshLedger(t)
+	now := time.Date(2026, 12, 7, 15, 30, 0, 0, saoPaulo)
+	insert(t, pool, row{tenant: "big", module: "m", feature: "f", model: "x", cost: 100, known: true, at: now.Add(-time.Hour)})
+	_, err := pool.Exec(context.Background(), `INSERT INTO usage_events
+		(tenant, module, feature, provider, model, modality, unit, cost_usd, cost_known, occurred_at)
+		SELECT 't' || lpad(i::text, 3, '0'), 'm', 'f', 'gemini', 'x', 'llm', 'tokens', 1, true, $1
+		FROM generate_series(1, $2::int) i`, now.Add(-time.Hour), exploreLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newConsole(t, Config{DB: pool, Now: func() time.Time { return now }}).Handler()
+
+	_, body, _ := get(t, h, "/explore?range=today&by=tenant")
+	// 100 + 500 × 1: the table holds big and 499 others; one folds away.
+	mustContain(t, "the folded table", body, OtherKey, `<td class="num strong">$600.00</td>`, "16.7%")
+
+	_, body, _ = get(t, h, "/explore?range=today&by=tenant&format=csv")
+	mustContain(t, "the folded csv", body, OtherKey+",1,0,0,0,0,0.0,1.000000")
+	if lines := strings.Count(body, "\n"); lines != exploreLimit+2 {
+		t.Errorf("csv has %d lines, want a header, %d rows and the folded one", lines, exploreLimit)
+	}
+}
+
+// A range that ends today is only partly over: it is compared with as much
+// time just before it as it has run, not with a whole window.
+func TestMoversCompareAsMuchTimeAsTheRangeHasRun(t *testing.T) {
+	pool, now := ledgerPool(t)
+	// 6 Dec 05:00 is more than 15 h 30 min before 7 Dec: outside the comparison.
+	insert(t, pool, row{tenant: "hubbly", module: "assistant", feature: "chat_reply", model: "gemini-3.8-flash", cost: 2, known: true,
+		at: time.Date(2026, 12, 6, 5, 0, 0, 0, saoPaulo)})
+	h := newConsole(t, Config{DB: pool, Now: func() time.Time { return now }}).Handler()
+	_, body, _ := get(t, h, "/?from=2026-12-07&to=2026-12-07&by=tenant")
+	// hubbly: $3 today against $1 + $4 on 6 Dec from 08:30.
+	mustContain(t, "what moved", body, "−$2.00", "−40%", "Tenant, against the 15 h 30 min before 7 Dec, as long as the range has run")
+}
+
+// A key outside the top keys of either window still compares against what it
+// really spent before, not against nothing.
+func TestMoversCompareKeysOutsideTheTopOfEitherWindow(t *testing.T) {
+	pool := freshLedger(t)
+	now := time.Date(2026, 12, 7, 15, 30, 0, 0, saoPaulo)
+	today, yesterday := now.Add(-5*time.Hour), now.Add(-29*time.Hour)
+	for _, at := range []time.Time{today, yesterday} {
+		_, err := pool.Exec(context.Background(), `INSERT INTO usage_events
+			(tenant, module, feature, provider, model, modality, unit, cost_usd, cost_known, occurred_at)
+			SELECT 'p' || lpad(i::text, 3, '0'), 'm', 'f', 'gemini', 'x', 'llm', 'tokens', 10, true, $1
+			FROM generate_series(1, $2::int) i`, at, moverScope)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert(t, pool,
+		row{tenant: "small", module: "m", feature: "f", model: "x", cost: 1.5, known: true, at: today},
+		row{tenant: "small", module: "m", feature: "f", model: "x", cost: 1, known: true, at: yesterday},
+	)
+	h := newConsole(t, Config{DB: pool, Now: func() time.Time { return now }}).Handler()
+	_, body, _ := get(t, h, "/?range=today&by=tenant")
+	mustContain(t, "what moved", body, "+$0.50", "+50%")
+}
+
+// Nothing is cut when every key fits, so there is nothing to fold.
+func TestExploreFoldsNothingWhenEveryKeyFits(t *testing.T) {
+	h, _ := ledgerFixture(t)
+	for _, path := range []string{"/explore?range=today&by=feature", "/explore?range=today&by=feature&format=csv"} {
+		if _, body, _ := get(t, h, path); strings.Contains(body, OtherKey) {
+			t.Errorf("%s folded a remainder that is not there", path)
+		}
+	}
+}
+
+// The overview's lists draw each key's share of their total as a bar.
+func TestOverviewListsShareTheirTotal(t *testing.T) {
+	h, _ := ledgerFixture(t)
+	// monorepo's one call is $0.50: under a dollar, still the whole of it.
+	_, body, _ := get(t, h, "/?range=today&tenant=monorepo")
+	mustContain(t, "a single key under a dollar", body, "--w: 100.0%")
+	// 4 Dec holds one unpriced call: a total of $0 draws no bar, not NaN.
+	_, body, _ = get(t, h, "/?from=2026-12-04&to=2026-12-04")
+	if strings.Contains(body, "NaN") {
+		t.Error("a $0 window divided by zero")
+	}
 }
