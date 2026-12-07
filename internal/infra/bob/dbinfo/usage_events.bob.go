@@ -222,6 +222,15 @@ var UsageEvents = Table[
 			Generated: false,
 			AutoIncr:  false,
 		},
+		Attrs: column{
+			Name:      "attrs",
+			DBType:    "jsonb",
+			Default:   "NULL",
+			Comment:   "",
+			Nullable:  true,
+			Generated: false,
+			AutoIncr:  false,
+		},
 	},
 	Indexes: usageEventIndexes{
 		PKUsageEvents: index{
@@ -235,6 +244,23 @@ var UsageEvents = Table[
 				},
 			},
 			Unique:        true,
+			Comment:       "",
+			NullsFirst:    []bool{false},
+			NullsDistinct: false,
+			Where:         "",
+			Include:       []string{},
+		},
+		IdxUsageEventsAttrs: index{
+			Type: "gin",
+			Name: "idx_usage_events_attrs",
+			Columns: []indexColumn{
+				{
+					Name:         "attrs",
+					Desc:         null.FromCond(false, true),
+					IsExpression: false,
+				},
+			},
+			Unique:        false,
 			Comment:       "",
 			NullsFirst:    []bool{false},
 			NullsDistinct: false,
@@ -368,16 +394,18 @@ type usageEventColumns struct {
 	ClientEventID     column
 	EntityType        column
 	EntityID          column
+	Attrs             column
 }
 
 func (c usageEventColumns) AsSlice() []column {
 	return []column{
-		c.ID, c.Tenant, c.SubjectUser, c.Feature, c.Module, c.Provider, c.Model, c.Modality, c.Unit, c.InputTokens, c.CachedInputTokens, c.OutputTokens, c.Characters, c.AudioSeconds, c.CostUsd, c.CostKnown, c.VirtualKeyID, c.Metadata, c.OccurredAt, c.Source, c.ClientEventID, c.EntityType, c.EntityID,
+		c.ID, c.Tenant, c.SubjectUser, c.Feature, c.Module, c.Provider, c.Model, c.Modality, c.Unit, c.InputTokens, c.CachedInputTokens, c.OutputTokens, c.Characters, c.AudioSeconds, c.CostUsd, c.CostKnown, c.VirtualKeyID, c.Metadata, c.OccurredAt, c.Source, c.ClientEventID, c.EntityType, c.EntityID, c.Attrs,
 	}
 }
 
 type usageEventIndexes struct {
 	PKUsageEvents                             index
+	IdxUsageEventsAttrs                       index
 	IdxUsageEventsDashboardEntity             index
 	IdxUsageEventsTenantOccurredAt            index
 	IdxUsageEventsTenantSubjectUserOccurredAt index
@@ -386,7 +414,7 @@ type usageEventIndexes struct {
 
 func (i usageEventIndexes) AsSlice() []index {
 	return []index{
-		i.PKUsageEvents, i.IdxUsageEventsDashboardEntity, i.IdxUsageEventsTenantOccurredAt, i.IdxUsageEventsTenantSubjectUserOccurredAt, i.UxUsageEventsTenantClientEventID,
+		i.PKUsageEvents, i.IdxUsageEventsAttrs, i.IdxUsageEventsDashboardEntity, i.IdxUsageEventsTenantOccurredAt, i.IdxUsageEventsTenantSubjectUserOccurredAt, i.UxUsageEventsTenantClientEventID,
 	}
 }
 

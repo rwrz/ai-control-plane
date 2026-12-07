@@ -49,6 +49,7 @@ type UsageEvent struct {
 	ClientEventID     null.Val[string]                      `db:"client_event_id" `
 	EntityType        null.Val[string]                      `db:"entity_type" `
 	EntityID          null.Val[string]                      `db:"entity_id" `
+	Attrs             null.Val[types.JSON[json.RawMessage]] `db:"attrs" `
 }
 
 // UsageEventSlice is an alias for a slice of pointers to UsageEvent.
@@ -63,7 +64,7 @@ type UsageEventsQuery = *psql.ViewQuery[*UsageEvent, UsageEventSlice]
 
 func buildUsageEventColumns(tableName string) usageEventColumns {
 	columnsExpr := expr.NewColumnsExpr(
-		"id", "tenant", "subject_user", "feature", "module", "provider", "model", "modality", "unit", "input_tokens", "cached_input_tokens", "output_tokens", "characters", "audio_seconds", "cost_usd", "cost_known", "virtual_key_id", "metadata", "occurred_at", "source", "client_event_id", "entity_type", "entity_id",
+		"id", "tenant", "subject_user", "feature", "module", "provider", "model", "modality", "unit", "input_tokens", "cached_input_tokens", "output_tokens", "characters", "audio_seconds", "cost_usd", "cost_known", "virtual_key_id", "metadata", "occurred_at", "source", "client_event_id", "entity_type", "entity_id", "attrs",
 	)
 
 	if tableName != "" {
@@ -96,6 +97,7 @@ func buildUsageEventColumns(tableName string) usageEventColumns {
 		ClientEventID:     buildUsageEventColumn(tableName, "client_event_id"),
 		EntityType:        buildUsageEventColumn(tableName, "entity_type"),
 		EntityID:          buildUsageEventColumn(tableName, "entity_id"),
+		Attrs:             buildUsageEventColumn(tableName, "attrs"),
 	}
 }
 
@@ -125,6 +127,7 @@ type usageEventColumns struct {
 	ClientEventID     usageEventColumn
 	EntityType        usageEventColumn
 	EntityID          usageEventColumn
+	Attrs             usageEventColumn
 }
 
 // Alias returns the current table alias for the columns set.
@@ -193,10 +196,11 @@ type UsageEventSetter struct {
 	ClientEventID     omitnull.Val[string]                      `db:"client_event_id" `
 	EntityType        omitnull.Val[string]                      `db:"entity_type" `
 	EntityID          omitnull.Val[string]                      `db:"entity_id" `
+	Attrs             omitnull.Val[types.JSON[json.RawMessage]] `db:"attrs" `
 }
 
 func (s UsageEventSetter) SetColumns() []string {
-	vals := make([]string, 0, 23)
+	vals := make([]string, 0, 24)
 	if s.ID.IsValue() {
 		vals = append(vals, "id")
 	}
@@ -265,6 +269,9 @@ func (s UsageEventSetter) SetColumns() []string {
 	}
 	if s.EntityID.IsValue() || s.EntityID.IsNull() {
 		vals = append(vals, "entity_id")
+	}
+	if s.Attrs.IsValue() || s.Attrs.IsNull() {
+		vals = append(vals, "attrs")
 	}
 	return vals
 }
@@ -338,6 +345,9 @@ func (s UsageEventSetter) Overwrite(t *UsageEvent) {
 	}
 	if s.EntityID.IsValue() || s.EntityID.IsNull() {
 		t.EntityID = s.EntityID.MustGetNull()
+	}
+	if s.Attrs.IsValue() || s.Attrs.IsNull() {
+		t.Attrs = s.Attrs.MustGetNull()
 	}
 }
 
@@ -462,6 +472,11 @@ func (s *UsageEventSetter) Apply(q *dialect.InsertQuery) {
 				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
 			}
 			return psql.Arg(s.EntityID.MustGetNull()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.Attrs.IsUnset() {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(s.Attrs.MustGetNull()).WriteSQL(ctx, w, d, start)
 		}))
 }
 
@@ -470,7 +485,7 @@ func (s UsageEventSetter) UpdateMod() bob.Mod[*dialect.UpdateQuery] {
 }
 
 func (s UsageEventSetter) Expressions(prefix ...string) []bob.Expression {
-	exprs := make([]bob.Expression, 0, 23)
+	exprs := make([]bob.Expression, 0, 24)
 
 	if s.ID.IsValue() {
 		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
@@ -630,6 +645,13 @@ func (s UsageEventSetter) Expressions(prefix ...string) []bob.Expression {
 		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
 			psql.Quote(append(prefix, "entity_id")...),
 			psql.Arg(s.EntityID),
+		}})
+	}
+
+	if s.Attrs.IsValue() || s.Attrs.IsNull() {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "attrs")...),
+			psql.Arg(s.Attrs),
 		}})
 	}
 
@@ -914,6 +936,7 @@ type usageEventWhere[Q psql.Filterable] struct {
 	ClientEventID     psql.WhereNullMod[Q, string]
 	EntityType        psql.WhereNullMod[Q, string]
 	EntityID          psql.WhereNullMod[Q, string]
+	Attrs             psql.WhereNullMod[Q, types.JSON[json.RawMessage]]
 }
 
 func (usageEventWhere[Q]) AliasedAs(alias string) usageEventWhere[Q] {
@@ -945,5 +968,6 @@ func buildUsageEventWhere[Q psql.Filterable](cols usageEventColumns) usageEventW
 		ClientEventID:     psql.WhereNull[Q, string](cols.ClientEventID.Expression),
 		EntityType:        psql.WhereNull[Q, string](cols.EntityType.Expression),
 		EntityID:          psql.WhereNull[Q, string](cols.EntityID.Expression),
+		Attrs:             psql.WhereNull[Q, types.JSON[json.RawMessage]](cols.Attrs.Expression),
 	}
 }

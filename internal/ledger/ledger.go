@@ -208,6 +208,11 @@ func (r *Repo) insert(ctx context.Context, ev relay.Event) error {
 	if ev.EntityID != "" {
 		setter.EntityID = omitnull.From(ev.EntityID)
 	}
+	if len(ev.Attrs) > 0 {
+		if raw, err := json.Marshal(ev.Attrs); err == nil {
+			setter.Attrs = omitnull.From(types.NewJSON[json.RawMessage](raw))
+		}
+	}
 	_, err := models.UsageEvents.Insert(setter).One(ctx, r.exec)
 	return err
 }

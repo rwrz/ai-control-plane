@@ -516,3 +516,25 @@ func TestDescribeBoundsCallerSuppliedFields(t *testing.T) {
 		t.Errorf("describe() split a multi-byte character: %q", got)
 	}
 }
+
+// Reported rows carry attrs too; an invalid one is dropped, the row is kept.
+func TestIngestKeepsValidAttrs(t *testing.T) {
+	in, sink := newTestIngest(t, "k:acme")
+	resp := post(t, in, "k", `{"events":[
+		{"provider":"google","model":"gemini-2.5-flash","modality":"llm","input_tokens":10,
+		 "attrs":{"location":"loc-1","tenant":"other","note":"free text"}}
+	]}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	events := sink.all()
+	if len(events) != 1 {
+		t.Fatalf("%d events; a bad attr must not reject the row", len(events))
+	}
+	if got := events[0].Attrs; len(got) != 1 || got["location"] != "loc-1" {
+		t.Errorf("attrs = %v, want only location", got)
+	}
+	if events[0].Tenant != "acme" {
+		t.Errorf("tenant = %q; attrs.tenant must not touch it", events[0].Tenant)
+	}
+}

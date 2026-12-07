@@ -56,7 +56,7 @@ func freshDatabase(t *testing.T) string {
 
 func event(tenant string, at time.Time) relay.Event {
 	return relay.Event{
-		Meta:        relay.Meta{Tenant: tenant, Provider: "gemini", Feature: "classify"},
+		Meta:        relay.Meta{Tenant: tenant, Provider: "gemini", Feature: "classify", Attrs: relay.Attrs{"location": "loc-" + tenant}},
 		Modality:    "llm",
 		Model:       "gemini-3.8-flash",
 		InputTokens: 10, OutputTokens: 2,
@@ -110,6 +110,14 @@ func TestLedgerOnRealDatabase(t *testing.T) {
 	led.Close()
 	if n := count(t, pool); n != 1 {
 		t.Fatalf("%d rows after one event, want 1", n)
+	}
+
+	// The dashboard query shape: group by one attr, and filter by containment.
+	var loc string
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT attrs->>'location', count(*) FROM usage_events
+		WHERE attrs @> '{"location":"loc-hubbly"}' GROUP BY 1`).Scan(&loc, &n); err != nil || loc != "loc-hubbly" || n != 1 {
+		t.Errorf("group by attrs->>location: %q %d %v", loc, n, err)
 	}
 
 	t.Run("retention", func(t *testing.T) {
