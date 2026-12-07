@@ -33,7 +33,7 @@ func (s slogSink) Record(_ context.Context, ev relay.Event) {
 	s.log.Info("usage",
 		"tenant", ev.Tenant, "user", ev.User, "feature", ev.Feature, "module", ev.Module,
 		"provider", ev.Provider, "model", ev.Model,
-		"input", ev.InputTokens, "cached", ev.CachedInputTokens, "cache_write", ev.CacheWriteTokens,
+		"input", ev.InputTokens, "cached", ev.CachedInputTokens, "cache_write", ev.CacheWriteTokens, "cache_write_1h", ev.CacheWrite1hTokens,
 		"output", ev.OutputTokens,
 		"cost_usd", ev.CostUSD, "cost_known", ev.CostKnown,
 	)

@@ -259,9 +259,11 @@ func newProvider(cfg ProviderConfig, prices *pricing.Config, sink Sink, log *slo
 			// these logs to skip the level that matters.
 			//
 			// Usage is not lost when this happens — the SSE tee records what it
-			// parsed when the body is closed, and both Gemini and OpenAI report
-			// usage cumulatively per chunk, so an interrupted generation is
-			// still billed for what it produced.
+			// parsed when the body is closed. Gemini and OpenAI report usage
+			// cumulatively per chunk, so an interrupted generation is billed for
+			// what it produced; Anthropic sends output only in message_delta, so
+			// one cut before it is billed for the prompt and the token or two of
+			// output message_start reports.
 			if errors.Is(err, context.Canceled) {
 				p.log.Debug("caller cancelled request", "path", r.URL.Path)
 				return
