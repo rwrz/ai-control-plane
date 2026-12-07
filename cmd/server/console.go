@@ -61,17 +61,10 @@ func startConsole(cfg config.Config, pool *pgxpool.Pool, prices *pricing.Config,
 			RetentionDays: cfg.RetentionDays,
 			AuthMode:      cfg.AuthMode,
 			Tenants:       rel.Keyring().Tenants(),
-			Providers: map[string]bool{
-				"openai":     cfg.OpenAIKey != "",
-				"openrouter": cfg.OpenRouterKey != "",
-				"gemini":     cfg.GoogleKey != "",
-				"deepgram":   cfg.DeepgramKey != "",
-				"elevenlabs": cfg.ElevenLabsKey != "",
-				"inworld":    cfg.InworldKey != "",
-			},
-			Targets:     cfg.Targets,
-			PricingPath: cfg.PricingPath,
-			Started:     time.Now(),
+			Providers:     providerKeys(cfg),
+			Targets:       cfg.Targets,
+			PricingPath:   cfg.PricingPath,
+			Started:       time.Now(),
 		},
 	})
 	if err != nil {
@@ -90,4 +83,17 @@ func startConsole(cfg config.Config, pool *pgxpool.Pool, prices *pricing.Config,
 		}
 	}()
 	return srv
+}
+
+// providerKeys says which providers this relay holds a credential for.
+func providerKeys(cfg config.Config) map[string]bool {
+	return map[string]bool{
+		"openai":     cfg.OpenAIKey != "",
+		"openrouter": cfg.OpenRouterKey != "",
+		"gemini":     cfg.GoogleKey != "",
+		"deepgram":   cfg.DeepgramKey != "",
+		"elevenlabs": cfg.ElevenLabsKey != "",
+		"inworld":    cfg.InworldKey != "",
+		"anthropic":  cfg.AnthropicKey != "",
+	}
 }

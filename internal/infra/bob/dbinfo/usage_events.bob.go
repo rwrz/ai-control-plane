@@ -307,6 +307,23 @@ var UsageEvents = Table[
 			Where:         "",
 			Include:       []string{"subject_user", "feature", "module", "entity_type", "entity_id", "provider", "model", "modality", "unit", "input_tokens", "cached_input_tokens", "output_tokens", "characters", "audio_seconds", "cost_usd", "cost_known"},
 		},
+		IdxUsageEventsOccurredAt: index{
+			Type: "btree",
+			Name: "idx_usage_events_occurred_at",
+			Columns: []indexColumn{
+				{
+					Name:         "occurred_at",
+					Desc:         null.FromCond(true, true),
+					IsExpression: false,
+				},
+			},
+			Unique:        false,
+			Comment:       "",
+			NullsFirst:    []bool{true},
+			NullsDistinct: false,
+			Where:         "",
+			Include:       []string{},
+		},
 		IdxUsageEventsTenantOccurredAt: index{
 			Type: "btree",
 			Name: "idx_usage_events_tenant_occurred_at",
@@ -427,6 +444,7 @@ type usageEventIndexes struct {
 	PKUsageEvents                             index
 	IdxUsageEventsAttrs                       index
 	IdxUsageEventsDashboardEntity             index
+	IdxUsageEventsOccurredAt                  index
 	IdxUsageEventsTenantOccurredAt            index
 	IdxUsageEventsTenantSubjectUserOccurredAt index
 	UxUsageEventsTenantClientEventID          index
@@ -434,7 +452,7 @@ type usageEventIndexes struct {
 
 func (i usageEventIndexes) AsSlice() []index {
 	return []index{
-		i.PKUsageEvents, i.IdxUsageEventsAttrs, i.IdxUsageEventsDashboardEntity, i.IdxUsageEventsTenantOccurredAt, i.IdxUsageEventsTenantSubjectUserOccurredAt, i.UxUsageEventsTenantClientEventID,
+		i.PKUsageEvents, i.IdxUsageEventsAttrs, i.IdxUsageEventsDashboardEntity, i.IdxUsageEventsOccurredAt, i.IdxUsageEventsTenantOccurredAt, i.IdxUsageEventsTenantSubjectUserOccurredAt, i.UxUsageEventsTenantClientEventID,
 	}
 }
 
