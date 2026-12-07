@@ -46,6 +46,7 @@ const (
 	querySession = "usage_session"
 	queryModel   = "usage_model"
 	queryRequest = "usage_request"
+	queryAttrs   = "usage_attrs"
 )
 
 // EncodeAttributionSegment builds the path segment a client uses when it can
@@ -93,6 +94,9 @@ func splitAttributionPath(path, providerPrefix string) (url.Values, string) {
 type attribution struct {
 	meta       Meta
 	credential string
+	// attrsRaw is parsed by the caller, which has the logger to report what
+	// was dropped.
+	attrsRaw string
 }
 
 // readAttribution pulls identity and credential out of a request through
@@ -143,6 +147,7 @@ func readAttribution(r *http.Request, providerPrefix string) attribution {
 		take("X-Usage-Entity-Id", queryEntityID),
 		take("X-Usage-Session", querySession),
 	)
+	a.attrsRaw = take("X-Usage-Attrs", queryAttrs)
 	if raw := take("X-Usage-Request", queryRequest); raw != "" {
 		if h, ok := extract.ParseHints([]byte(raw)); ok {
 			a.meta.Hints = h

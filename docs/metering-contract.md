@@ -19,6 +19,24 @@ All are optional and all are stripped before the request reaches the provider.
 | `X-Usage-Session` | **deprecated** — read as entity `("session", id)` for consumers not yet upgraded; an explicit entity wins. Removed once no consumer sends it |
 | `X-Usage-Model` | model id, **only** when the response won't name one |
 | `X-Usage-Request` | the request's parameters as JSON, minus binary payloads |
+| `X-Usage-Attrs` | your own dimensions, `key=value,key=value` (`location=3f2a…,plan=pro`). See below |
+
+### `X-Usage-Attrs` — dimensions of your own
+
+For what the fixed columns do not name: a store's location, a plan, a region.
+Stored in `usage_events.attrs` (JSONB, GIN-indexed) and grouped in SQL as
+`attrs->>'location'`, filtered as `attrs @> '{"location":"…"}'`.
+
+- Keys: `[a-z][a-z0-9_]{0,39}`, at most 10 per call. Names a fixed column
+  already owns (`tenant`, `user`, `feature`, `module`, `entity_type`,
+  `entity_id`, `session`, `provider`, `model`) are refused.
+- Values: 1-128 of `[A-Za-z0-9._:@/-]`: ids, not prose. No spaces, so no
+  free text, names or prompts end up in the ledger.
+- An invalid pair is dropped and the call is still relayed and metered; the
+  relay logs `usage attrs dropped` with the key and reason, never the value.
+- Same names in the other channels: query `usage_attrs=location%3D…`, or
+  `usage_attrs` inside the path segment. On `POST /v1/usage/events`, an
+  `"attrs": {"location": "…"}` object per event, under the same rules.
 
 ## `X-Usage-Request` — "what you sent, minus the bytes"
 

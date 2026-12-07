@@ -46,6 +46,8 @@ type Meta struct {
 	// real audio duration, ElevenLabs' keyterms surcharge — and can only fill
 	// gaps, never overwrite a provider-measured quantity. See extract.Hints.
 	Hints *extract.Hints
+	// Attrs are the caller's own dimensions, already validated. See attrs.go.
+	Attrs Attrs
 }
 
 // Usage sources. How a row was obtained decides how much it can be trusted,
@@ -311,6 +313,16 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	meta := a.meta
 	meta.Provider = p.name
+	if a.attrsRaw != "" {
+		var dropped []string
+		meta.Attrs, dropped = ParseAttrs(a.attrsRaw)
+		if len(dropped) > 0 {
+			// Keys and reasons only: a rejected value may be exactly the free
+			// text that must not be stored, so it is not logged either.
+			p.log.Warn("usage attrs dropped", "dropped", dropped,
+				"module", meta.Module, "path", r.URL.Path)
+		}
+	}
 	// An authenticated key decides the tenant, overriding whatever the caller
 	// claimed. Without this a leaked key could book its spend against another
 	// consumer, and per-consumer limits would mean nothing.

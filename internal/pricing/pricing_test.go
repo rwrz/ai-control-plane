@@ -71,10 +71,10 @@ input_per_mtok = 2
 `)
 	jan := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	for model, want := range map[string]float64{
-		"gemini-3.8-flash-001":                0.75, // longest wins over "gemini-3.8"
-		"gemini-3.8-flash-001-2":              0.75,
-		"google/gemini-decision-1-20261111":   2,
-		"gemini-3.8-flash":                    0.75,
+		"gemini-3.8-flash-001":              0.75, // longest wins over "gemini-3.8"
+		"gemini-3.8-flash-001-2":            0.75,
+		"google/gemini-decision-1-20261111": 2,
+		"gemini-3.8-flash":                  0.75,
 	} {
 		got, ok := cfg.Cost(model, jan, 1_000_000, 0, 0)
 		if !ok || !near(got, want) {

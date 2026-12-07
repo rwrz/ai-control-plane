@@ -127,6 +127,10 @@ type ReportedEvent struct {
 	// priced against.
 	Metadata json.RawMessage `json:"metadata,omitempty"`
 
+	// Attrs are the caller's own attribution dimensions; see relay.Attrs.
+	// Invalid keys or values are dropped from the row, never fail it.
+	Attrs map[string]string `json:"attrs,omitempty"`
+
 	// OccurredAt is when the usage happened, not when it was reported. A
 	// session reporting at its end must not pile an hour of spend onto the
 	// minute it finished.
@@ -184,6 +188,7 @@ func ReportedEventFrom(ev relay.Event) ReportedEvent {
 		// cross that boundary and relabel every measured row as asserted.
 		Source:     relay.SourceOf(ev),
 		OccurredAt: ev.OccurredAt,
+		Attrs:      ev.Attrs,
 	}
 	if ev.Hints != nil && len(ev.Hints.Raw) > 0 {
 		e.Metadata = ev.Hints.Raw
@@ -428,6 +433,13 @@ func (i *Ingest) toEvent(tenant string, e ReportedEvent) relay.Event {
 	// measuring, and applying them twice would inflate the row.
 	if len(e.Metadata) > 0 {
 		meta.Hints = &extract.Hints{Raw: e.Metadata}
+	}
+	if len(e.Attrs) > 0 {
+		var dropped []string
+		meta.Attrs, dropped = relay.CleanAttrs(e.Attrs)
+		if len(dropped) > 0 {
+			i.log.Warn("usage attrs dropped", "dropped", dropped, "tenant", tenant, "module", e.Module)
+		}
 	}
 
 	return relay.Event{

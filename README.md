@@ -547,6 +547,7 @@ One append-only table is the source of truth: **`usage_events`**.
 | `source` | `relayed` (read from provider bytes) or `reported` (asserted by a consumer) |
 | `client_event_id` | idempotency key for reported/forwarded rows (unique) |
 | `metadata` | JSONB: billing hints the caller declared, kept for audit |
+| `attrs` | JSONB: the caller's own dimensions from `X-Usage-Attrs` (`{"location": "…"}`), GIN-indexed |
 | `occurred_at` | when the usage happened, not when it was reported |
 
 Covering indexes on `(tenant, occurred_at)` and `(tenant, subject_user,
@@ -771,6 +772,6 @@ system can have, and each fix is pinned by a test.
 
 ## License
 
-**All rights reserved; view-only.** This code is published so it can be read
-and evaluated. It may not be used, copied, modified or redistributed. See
-[`LICENSE`](LICENSE).
+[Apache License 2.0](LICENSE). Use it, run it, change it, ship it; keep the
+[`NOTICE`](NOTICE) and say what you changed. Improvements that help more than
+one deployment are welcome upstream.

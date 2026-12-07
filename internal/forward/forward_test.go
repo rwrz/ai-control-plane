@@ -100,6 +100,7 @@ func sampleEvent() relay.Event {
 		Meta: relay.Meta{
 			Tenant: "voice_agent", User: "u1", EntityType: "session", EntityID: "s1",
 			Feature: "coaching_llm", Module: "coach", Provider: "gemini",
+			Attrs: relay.Attrs{"location": "loc-9"},
 		},
 		Modality:     "llm",
 		Model:        "gemini-2.5-flash",
@@ -181,6 +182,9 @@ func TestForwardsFullAttribution(t *testing.T) {
 		if f.got != f.want {
 			t.Errorf("%s = %q, want %q", f.name, f.got, f.want)
 		}
+	}
+	if got.Attrs["location"] != "loc-9" {
+		t.Errorf("attrs = %v; a sidecar must carry them to the centre", got.Attrs)
 	}
 	if !got.OccurredAt.Equal(sampleEvent().OccurredAt) {
 		t.Errorf("occurred_at = %v, want the time the usage happened", got.OccurredAt)
